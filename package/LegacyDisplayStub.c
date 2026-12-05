@@ -51,3 +51,62 @@ native_gop_handoff_memory (
 {
   return 0;
 }
+
+/*
+ * The five reporting hooks BootLog.c reads, and the HID user-service counter FuxiHidProbe.cpp reads.
+ * Returning 0 from a reporting hook means "nothing to report", which is what an unlinked subsystem can
+ * honestly say; the counter stays zero for the same reason. The real archive takes every one of these over
+ * once a prelink candidate exists.
+ */
+unsigned
+native_legacy_clients_dump (
+  char *out,
+  unsigned cap
+  )
+{
+  (void)out;(void)cap;
+  return 0;
+}
+
+unsigned
+native_legacy_prepare_report (
+  char *out,
+  unsigned cap
+  )
+{
+  (void)out;(void)cap;
+  return 0;
+}
+
+unsigned
+native_legacy_properties_now (
+  char *out,
+  unsigned cap
+  )
+{
+  (void)out;(void)cap;
+  return 0;
+}
+
+unsigned
+native_legacy_state_words (
+  char *out,
+  unsigned cap
+  )
+{
+  (void)out;(void)cap;
+  return 0;
+}
+
+unsigned
+native_legacy_swap_timeline (
+  char *out,
+  unsigned cap
+  )
+{
+  (void)out;(void)cap;
+  return 0;
+}
+
+volatile unsigned int
+native_hid_usrsvc[8];
