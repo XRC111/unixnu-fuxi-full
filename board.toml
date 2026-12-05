@@ -69,6 +69,7 @@ archives = [
   "prepare-fuxi-driver-compat.py",
   "build-arm-driver.py Adreno740",
   "build-adreno740-kits.py",
+  "build-fuxi-stage-a-stubs.py",
 ]
 
 

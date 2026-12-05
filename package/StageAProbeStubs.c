@@ -160,3 +160,11 @@ native_ufs_progress_text (
     text[0] = '\0';
   }
 }
+
+/* The three array counters the link still needs. Their owners - BootProcessProbe.c, FuxiTouchProbe.cpp and
+ * the touch HID probe - are not part of this build, so the kernel has nothing to resolve them against. Same
+ * rule as the rest of this file: zero means the subsystem is not present, and the real archive takes the
+ * symbol over once it is built. */
+volatile uint32_t native_process_wait_port[10];
+volatile uint32_t native_touch_edge_install[3];
+volatile uint32_t native_touch_hid_multi[3];
