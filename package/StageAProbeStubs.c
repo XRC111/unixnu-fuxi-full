@@ -200,3 +200,30 @@ volatile uint32_t native_gpu_dcvs[15];
 volatile uint64_t native_gpu_idle_sleeps;
 volatile uint64_t native_gpu_idle_spins;
 uint32_t native_gpu_perf_vote[2];
+
+/*
+ * The GENI SPI master's five entry points, declared in drivers/QcomGeniSpi/GeniSpi.h. That driver is not
+ * linked here, and FuxiTouchProbe.cpp calls geni_spi_init first and checks the result, so returning the
+ * header's own "no device" value makes the touch probe report no controller rather than drive registers
+ * nobody mapped.
+ */
+struct geni_spi;
+int geni_spi_read_info(struct geni_spi *s) { (void)s; return -19; }
+int geni_spi_init(struct geni_spi *s) { (void)s; return -19; }
+int geni_spi_setup(struct geni_spi *s, unsigned mode, unsigned chip_select)
+{ (void)s; (void)mode; (void)chip_select; return -19; }
+int geni_spi_set_clock(struct geni_spi *s, unsigned speed_hz, unsigned sclk_hz, unsigned clk_sel)
+{ (void)s; (void)speed_hz; (void)sclk_hz; (void)clk_sel; return -19; }
+int geni_spi_transfer(struct geni_spi *s, const uint8_t *tx, uint8_t *rx, size_t len, int keep_cs)
+{ (void)s; (void)tx; (void)rx; (void)len; (void)keep_cs; return -19; }
+
+/*
+ * The boot-reset and UI-trace reporting hooks, and the two counter arrays the boot log reads. Their owners
+ * are BootReset.c, BootUiTraceProbe.c, FuxiButtons.cpp and DisplayTimingProbe.cpp, none of which this build
+ * links. A reporting hook returning zero writes nothing, which is what an absent subsystem can honestly say.
+ */
+int boot_reset_probe(char *out, unsigned cap) { (void)out; (void)cap; return 0; }
+int boot_reset_bootloader(char *out, unsigned cap) { (void)out; (void)cap; return 0; }
+unsigned boot_ui_trace_hot_rows(char rows[][120], unsigned cap) { (void)rows; (void)cap; return 0; }
+volatile int32_t fuxi_buttons_stats[10];
+volatile uint32_t native_dpu_more[40];

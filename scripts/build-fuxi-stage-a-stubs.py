@@ -105,6 +105,11 @@ def main() -> int:
         'native_dpu_pipes', 'native_dpu_stats', 'native_gop_wait_stats',
         'native_gpu_coherence_row', 'native_gpu_dcvs', 'native_gpu_idle_sleeps',
         'native_gpu_idle_spins', 'native_gpu_perf_vote',
+        # The GENI SPI master's entry points (drivers/QcomGeniSpi) and the boot-reset hooks. The SPI stubs
+        # return GENI_ERR_NODEV, so the touch probe reports no controller until the driver is linked.
+        'geni_spi_init', 'geni_spi_setup', 'geni_spi_set_clock', 'geni_spi_read_info',
+        'geni_spi_transfer', 'boot_reset_probe', 'boot_reset_bootloader',
+        'boot_ui_trace_hot_rows', 'fuxi_buttons_stats', 'native_dpu_more',
     )
     missing = [name for name in required
                if f'_{name}' not in defined]
