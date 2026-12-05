@@ -105,13 +105,18 @@ jobs:
         run: ./unixnu defconfig fuxi_full_defconfig --device "$GITHUB_WORKSPACE/fuxi"
       - name: Restore the IPSW windows
         id: ipsw-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           # 8.74 GiB of disk images, read out of Apple's CDN on a miss. Keyed on the IPSW identity, not on
           # board.toml: the windows depend only on the build id and the two pinned image hashes, while
           # board.toml also carries the partition layout and archive list that change on almost every commit.
           # Hashing the whole file made each of those commits re-download the windows. Bump this suffix only
           # when the IPSW or its pins actually change.
+          #
+          # restore + save rather than actions/cache: the combined action writes its entry in the post phase,
+          # and when Build kernel fails every later step is skipped, so that post step never ran and no cache
+          # was ever stored. Every run therefore re-downloaded the windows. Saving explicitly right after the
+          # fetch means the entry exists as soon as the download does.
           path: unixnu/out/ipsw/21H461
           key: ipsw-21H461-3f99b859-b4908cde-v1
           enableCrossOsArchive: true
@@ -134,6 +139,13 @@ jobs:
           for name in 044-76040-038.dmg 044-76034-038.dmg; do
             test -s "out/ipsw/21H461/$name" || { echo "::error::$name missing from the windows"; exit 1; }
           done
+      - name: Save the IPSW windows
+        if: steps.ipsw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: unixnu/out/ipsw/21H461
+          key: ipsw-21H461-3f99b859-b4908cde-v1
+          enableCrossOsArchive: true
       - name: Name the prelink kit the way the builders expect
         working-directory: unixnu
         run: |

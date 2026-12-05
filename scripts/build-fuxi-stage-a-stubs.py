@@ -101,6 +101,10 @@ def main() -> int:
         'native_hid_class_sizes', 'native_hid_chain', 'native_hid_load_status',
         'native_hid_matching_load_status', 'native_hid_input_meta_status',
         'native_hid_input_registry', 'native_hid_input_props', 'native_hid_input_object',
+        # DPU scanout and GPU power statistics read by BootLog.o and NativeAdrenoSubmit.o.
+        'native_dpu_pipes', 'native_dpu_stats', 'native_gop_wait_stats',
+        'native_gpu_coherence_row', 'native_gpu_dcvs', 'native_gpu_idle_sleeps',
+        'native_gpu_idle_spins', 'native_gpu_perf_vote',
     )
     missing = [name for name in required
                if f'_{name}' not in defined]

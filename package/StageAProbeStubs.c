@@ -187,3 +187,16 @@ volatile int native_hid_input_meta_status;
 char native_hid_input_registry[2048];
 char native_hid_input_props[1024];
 uint64_t native_hid_input_object;
+
+/*
+ * DPU scanout and GPU power statistics. Their probes - DisplayTimingProbe.cpp and GpuPowerProbe.cpp - are
+ * not part of this build, so the arrays the boot log and the Adreno submit path read stay zero.
+ */
+volatile uint32_t native_dpu_pipes[54];
+volatile uint32_t native_dpu_stats[20];
+volatile uint64_t native_gop_wait_stats[7];
+char native_gpu_coherence_row[120];
+volatile uint32_t native_gpu_dcvs[15];
+volatile uint64_t native_gpu_idle_sleeps;
+volatile uint64_t native_gpu_idle_spins;
+uint32_t native_gpu_perf_vote[2];
