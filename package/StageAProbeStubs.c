@@ -168,3 +168,22 @@ native_ufs_progress_text (
 volatile uint32_t native_process_wait_port[10];
 volatile uint32_t native_touch_edge_install[3];
 volatile uint32_t native_touch_hid_multi[3];
+
+/*
+ * The HID input probe's eleven symbols. package/HidInputProbe.cpp defines them, but both builders that
+ * compile it (build-native-hid-input.py, build-sheng-hid-input.py) qualify against a prelink candidate, so
+ * neither can run before the kernel links. Types are taken from the consumers so the declarations match how
+ * the reporting code reads them.
+ */
+void native_hid_input_probe(void);
+void native_hid_input_probe(void) {}
+volatile uint32_t native_hid_stage;
+volatile uint32_t native_hid_resource_found;
+volatile uint32_t native_hid_class_sizes[5];
+char native_hid_chain[320];
+volatile int native_hid_load_status;
+volatile int native_hid_matching_load_status;
+volatile int native_hid_input_meta_status;
+char native_hid_input_registry[2048];
+char native_hid_input_props[1024];
+uint64_t native_hid_input_object;

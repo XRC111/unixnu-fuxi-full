@@ -89,11 +89,18 @@ def main() -> int:
     # The link fails on a missing symbol rather than a missing archive, so name them here too.
     defined = subprocess.run(['xcrun', 'nm', '-g', str(archive)], capture_output=True, text=True).stdout
     required = (
+        # Counters read by BootProgress.c and BootLog.c.
         'native_legacy_swap_validation_calls', 'native_legacy_swap_validation_reason',
         'native_legacy_swap_validation_result', 'native_legacy_transfer_bytes',
         'native_legacy_transfer_calls', 'native_legacy_transfer_status',
         'native_process_wait_port', 'native_touch_edge_install', 'native_touch_hid_multi',
         'sheng_cpufreq_poll',
+        # The HID input probe's state, whose real definition lives in package/HidInputProbe.cpp and whose
+        # builders all need a prelink candidate.
+        'native_hid_input_probe', 'native_hid_stage', 'native_hid_resource_found',
+        'native_hid_class_sizes', 'native_hid_chain', 'native_hid_load_status',
+        'native_hid_matching_load_status', 'native_hid_input_meta_status',
+        'native_hid_input_registry', 'native_hid_input_props', 'native_hid_input_object',
     )
     missing = [name for name in required
                if f'_{name}' not in defined]
