@@ -66,8 +66,31 @@ Beyond the arguments the board generates, these are the fuxi-specific switches a
 | `scripts/build-arm-driver.py` | compiles a generic driver against the XNU compile records |
 | `scripts/prepare-fuxi-gmu.py` + `prepare-fuxi-gmu-votes.py` + `prepare-fuxi-command-db-oracle.py` | prepare the Adreno GMU, votes and command-db inputs for NativeAdreno |
 | `scripts/build-native-legacy-display.py` | build the `NativeLegacyDisplay` archive |
+| `scripts/build-sheng-platform-power.py` | build the `ShengPlatformPower` original-PMGR integration archive |
+| `scripts/build-fuxi-stage-a-stubs.py` | build the `libFuxiStageAStubs.a` counters no built archive answers |
+| `scripts/build-legacy-stub.py` | build the `libLegacyStub.a` probe entry points stage A links against |
 | `scripts/build-fuxi-usb-debug.py` | build the `QcomXnuUsbDebug` archive |
+| `scripts/audit-amfi-pmgr-contract.py` | audit the unchanged AMFI → PMGR boundary against the prelinked candidate |
+| `scripts/audit-mobile-graphics-legacy.py` | audit the original `IOMobileGraphicsFamily` layout against the prelinked candidate |
 | `scripts/read-sheng-log.py` | decode the UFS log window pulled from userdata |
+
+## The prelinked candidate
+
+Two archives are built from the prelinked candidate rather than from the kernel objects: `ShengPlatformPower`
+binds the original `ApplePMGR` slots, and `NativeLegacyDisplay` binds the original `IOMobileFramebufferLegacy`
+slots. `unixnu build kernel` runs the archive builders before the link, and the prelink that writes the
+candidate runs after it, so the candidate is at `out/fuxi/kernel/kernel.macho` with its plan in
+`kernel.json` beside it.
+
+A clean tree therefore takes two passes. The first pass writes a placeholder for each of those two archives
+and reports `second_pass_required: true` in its `build-report.json`; the link finishes, the prelink writes the
+candidate, and the second pass builds the real archives against it. The workflow runs the second pass when
+either report asks for it, and refuses to build a boot image if the PMGR archive is still a placeholder after
+two passes.
+
+The candidate names under `build/native-prelink/` and `build/xnu-prelink/` are what earlier device
+repositories staged by hand. Nothing in this tree writes them; they are still read, but only after the real
+prelink output and only for a tree seeded with one.
 
 ## Device support
 

@@ -18,8 +18,12 @@ def require(ok, message):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--candidate', type=Path, default=ROOT /
-                    'build/native-prelink/native-owner-ufs-rootauth3-candidate.macho')
+# The prelink this build runs writes its candidate next to the kernel it produced, at <out>/fuxi/kernel, and
+# the tree is <out>/fuxi/tree. That is the artifact to audit. The build/native-prelink names below are what
+# earlier device repositories staged by hand: nothing in this tree writes them, so they are only consulted
+# after the real output, and only for a tree that was seeded with one.
+parser.add_argument('--candidate', type=Path, default=ROOT.parent /
+                    'kernel' / 'kernel.macho')
 args = parser.parse_args()
 if not args.candidate.exists():
     # Build products are pruned: a later candidate built from the same original kernelcache carries the same original

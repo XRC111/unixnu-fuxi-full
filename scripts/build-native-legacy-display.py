@@ -150,7 +150,11 @@ for segment in image['segments']:
                 if bits>>27&1 and bits>>28==0 and bits>>25&3==3:relocations[sec['va']+offset]=symbols[bits&0xffffff][0]
 compiled=[relocations.get(vtable+16+i*8) for i in range(358)]
 require(all(compiled) and vtable+16+358*8 not in relocations,'Exact owned 358-entry vtable')
-candidate=ROOT/'build/native-prelink/native-owner-mobile-graphics-candidate.macho'
+# The prelink this build runs writes its candidate next to the kernel it produced, at <out>/fuxi/kernel, and
+# the tree is <out>/fuxi/tree. That is the artifact to bind against. The build/native-prelink names below are
+# what earlier device repositories staged by hand: nothing in this tree writes them, so they are only
+# consulted after the real output, and only for a tree that was seeded with one.
+candidate=ROOT.parent/'kernel'/'kernel.macho'
 if not candidate.exists():  # pruned: same fallback as scripts/audit-mobile-graphics-legacy.py (identical original family executable)
     later=sorted((ROOT/'build/native-prelink').glob('native-owner-ufs-cpu-desktop-*-candidate.macho'),key=lambda f:f.stat().st_mtime)
     require(later,'No reference candidate available');candidate=later[-1]

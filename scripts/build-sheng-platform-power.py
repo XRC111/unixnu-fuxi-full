@@ -100,7 +100,11 @@ for segment in info['segments']:
                     relocations[section['va'] + offset] = symbols[bits & 0xffffff][0]
 entries = [relocations.get(vtable + 16 + i * 8) for i in range(340)]
 require(all(entries) and vtable + 16 + 340 * 8 not in relocations, 'Exact 340-entry provider table')
-reference = ROOT / 'build/native-prelink/native-owner-ufs-rootauth3-candidate.macho'
+# The prelink this build runs writes its candidate next to the kernel it produced, at <out>/fuxi/kernel, and
+# the tree is <out>/fuxi/tree. That is the artifact to compare against. The build/native-prelink names below
+# are what earlier device repositories staged by hand: nothing in this tree writes them, so they are only
+# consulted after the real output, and only for a tree that was seeded with one.
+reference = ROOT.parent / 'kernel' / 'kernel.macho'
 candidate_missing = False
 if not reference.exists():
     # Build products are pruned: a later candidate built from the same original kernelcache has the identical original

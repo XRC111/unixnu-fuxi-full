@@ -22,7 +22,11 @@ def _device_candidates(root):
 
 def require(v,why):
     if not v:raise SystemExit(why)
-path=ROOT/'build/xnu-prelink/native-owner-mobile-graphics-candidate.macho'
+# The prelink this build runs writes its candidate next to the kernel it produced, at <out>/fuxi/kernel, and
+# the tree is <out>/fuxi/tree. That is the artifact to audit. The build/xnu-prelink names below are what
+# earlier device repositories staged by hand: nothing in this tree writes them, so they are only consulted
+# after the real output, and only for a tree that was seeded with one.
+path=ROOT.parent/'kernel'/'kernel.macho'
 FAMILY_TEXT_SHA='2e044ee68c1650397e1435234ca6459206262e4c7ed709cb7131c6f664f9bd9b'
 if not path.exists():
     # Build products are pruned: any later candidate built from the same original kernelcache carries the identical original
