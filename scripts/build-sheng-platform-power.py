@@ -33,6 +33,9 @@ try:
 except subprocess.CalledProcessError as error:
     message = (error.output or '') if isinstance(error.output, str) else ''
     if 'No reference candidate available' not in message:
+        # check_output captured the audit's SystemExit message; without printing it here the build log
+        # shows only this frame and the failing check name is lost.
+        print(message, file=sys.stderr)
         raise
     print('amfi/pmgr audit skipped: no prelinked candidate in this phase '
           '(the archive step runs before the link that writes one)')
