@@ -166,13 +166,15 @@ jobs:
         # hosted runners exhaust, and the failure is an HTTP 403 in the middle of the bootstrap pass.
         #
         # Two passes, and the reason is a cycle rather than a retry. unixnu.kernel.build runs
-        # build_archives() before the link, and archive-14 (build-native-legacy-display.py) reads a prelinked
-        # candidate that the same build only writes after that link. A clean tree therefore cannot produce the
-        # display archive on its first pass: it emits an empty one with the name the kernel link expects, and
-        # the prelink that follows writes the candidate. The second pass sees the candidate, builds the real
-        # driver, and relinks with it.
+        # build_archives() before the link, and two archives read a prelinked candidate that the same build
+        # only writes after that link: archive-14 (build-native-legacy-display.py) and archive-12
+        # (build-sheng-platform-power.py). A clean tree therefore cannot produce either on its first pass:
+        # each emits a placeholder with the name the kernel link expects, and the prelink that follows writes
+        # the candidate. The second pass sees the candidate, builds the real archive, and relinks with it.
         #
-        # The first pass is allowed to succeed with the empty archive, so a genuine failure still stops here.
+        # The first pass is allowed to succeed with the placeholders, so a genuine failure still stops here.
+        # A placeholder left in place after the second pass is not allowed to reach a boot image: the PMGR
+        # one carries no original ApplePMGR bindings, so the kernel would link and then refuse to boot.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -180,17 +182,23 @@ jobs:
           ./unixnu build kernel --device "$GITHUB_WORKSPACE/fuxi"
           out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
           report="$out/tree/build/native-legacy-display/build-report.json"
-          if [ -f "$report" ] && grep -q '"second_pass_required": true' "$report"; then
-            echo "pass 1 skipped the display driver; rebuilding it against the candidate that pass 1 produced"
+          pmgr="$out/tree/build/sheng-platform-power/build-report.json"
+          if { [ -f "$report" ] && grep -q '"second_pass_required": true' "$report"; } ||
+             { [ -f "$pmgr" ] && grep -q '"second_pass_required": true' "$pmgr"; }; then
+            echo "pass 1 wrote a placeholder; rebuilding against the candidate that pass 1 produced"
             ./unixnu build kernel --device "$GITHUB_WORKSPACE/fuxi"
-            cat "$report"
-            if grep -q '"second_pass_required": true' "$report"; then
+            cat "$report" "$pmgr" 2>/dev/null || true
+            if [ -f "$report" ] && grep -q '"second_pass_required": true' "$report"; then
               echo "::warning::the display step still has no candidate after two passes"
             fi
+            if [ -f "$pmgr" ] && grep -q '"second_pass_required": true' "$pmgr"; then
+              echo "::error::the PMGR archive is still a placeholder after two passes; refusing to build a boot image on it"
+              exit 1
+            fi
           else
-            echo "the display driver built on the first pass"
+            echo "the display driver and the PMGR provider built on the first pass"
           fi
-          ls -l "$out/tree/build/native-legacy-display"
+          ls -l "$out/tree/build/native-legacy-display" "$out/tree/build/sheng-platform-power"
       - name: Make the Data seed
         working-directory: unixnu
         run: |

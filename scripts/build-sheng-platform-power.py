@@ -115,8 +115,37 @@ if not reference.exists():
         candidate_missing = True
 bindings = {}
 if candidate_missing:
-    print('build-sheng-platform-power: no prelinked candidate in this phase; '
-          'writing the archive without the ApplePMGR slot comparison')
+    # The link force-loads this archive and bsd_init calls sheng_pmgr_run(), so pass 1 needs an archive that
+    # defines it. The real provider cannot be linked yet: its late object imports the original ApplePMGR
+    # constructor, destructor, metaclass and the two AON slots, and those addresses exist only in a prelinked
+    # candidate that this same build writes after the link. Writing the late object without them left five
+    # undefined symbols and stopped the link, which is what kept the candidate from ever being written.
+    # A placeholder carrying the one symbol the kernel calls lets the link finish and the prelink write the
+    # candidate; pass 2 then builds the real provider against it. Same cycle, same shape as
+    # build-native-legacy-display.py.
+    placeholder_c = OUT / 'placeholder.c'
+    placeholder_o = OUT / 'placeholder.o'
+    placeholder_c.write_text('void sheng_pmgr_run(void) {}\n')
+    sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+    run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-isysroot', sdk,
+         '-c', placeholder_c, '-o', placeholder_o])
+    archive = OUT / 'libShengPlatformPower.a'
+    archive.unlink(missing_ok=True)
+    run(['xcrun', 'ar', 'rcs', archive, placeholder_o])
+    (OUT / 'build-report.json').write_text(json.dumps({
+        'skipped': 'no prelinked candidate in this phase',
+        'reason': 'build_archives runs before the link that produces one',
+        'archive': archive.name,
+        'archive_bytes': archive.stat().st_size,
+        'archive_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+        'source_sha256': {},
+        'virtual_entries': 340,
+        'mode': 'placeholder; the real provider needs the prelinked candidate this pass cannot have',
+        'runtime_qualified': False, 'original_executable_modified': False,
+        'abi_compared': False, 'second_pass_required': True,
+    }, indent=2) + '\n')
+    print('build-sheng-platform-power: no candidate yet, wrote a placeholder ' + archive.name)
+    raise SystemExit(0)
 else:
     candidate = reference.read_bytes()
     meta = macho(candidate)
