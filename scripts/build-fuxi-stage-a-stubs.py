@@ -40,8 +40,15 @@ SOURCES = ('StageAProbeStubs.c', 'StageAStorageStubs.c')
 # The definition forms these two files use. Data definitions are one line; a function header may put the
 # return type and the name on separate lines, in either the ANSI or the K&R layout the file mixes, so the
 # header is read across lines rather than per line.
-TYPE = r'(?:(?:volatile|const|static|unsigned|signed|struct|extern)\s+)*' \
-       r'(?:uint\d+_t|int\d+_t|unsigned|int|char|uint64_t|int32_t|size_t|void)\s*\**\s*'
+#
+# A qualifier can also follow the pointer, as in "const char *volatile native_ufs_root_failure", so the
+# declarator part accepts stars and qualifiers in any order rather than only trailing stars. A "struct X;"
+# forward declaration has no declarator and therefore does not match: it declares no symbol and stays.
+QUALIFIER = r'(?:volatile|const|static|unsigned|signed|extern)'
+BASE = r'(?:uint\d+_t|int\d+_t|unsigned|int|char|uint64_t|int32_t|size_t|void)'
+# After the base type, any run of stars and qualifiers: "*volatile", "* const", "**", "volatile *".
+DECLARATOR = r'(?:\s*(?:[*]|' + QUALIFIER + r'\b))*'
+TYPE = r'(?:' + QUALIFIER + r'\s+)*' + BASE + r'\b' + DECLARATOR + r'\s*'
 DATA = re.compile(r'^' + TYPE + r'([A-Za-z_]\w*)\s*(\[[^\]]*\])*\s*(?:=|;)')
 # A function header, possibly with the return type on its own line: "void\nname (" or "void name (".
 FUNCTION = re.compile(r'^' + TYPE + r'(?:\n\s*)?([A-Za-z_]\w*)\s*\(')
@@ -233,6 +240,17 @@ def main() -> int:
 
     # The link fails on a missing symbol rather than a missing archive, so name them here too.
     defined = subprocess.run(['xcrun', 'nm', '-g', str(archive)], capture_output=True, text=True).stdout
+    # A definition this archive still carries for a symbol an archive or the kernel already defines is a
+    # duplicate the link will stop on. Report it here, where the name and the owner are both known, rather
+    # than leaving ld64 to truncate the list: it prints a handful of pairs and then only a count.
+    leaked = subprocess.run(['xcrun', 'nm', '-g', '--defined-only', str(archive)],
+                            capture_output=True, text=True).stdout
+    collisions = sorted({parts[-1][1:] if parts[-1].startswith('_') else parts[-1]
+                         for parts in (line.split() for line in leaked.splitlines())
+                         if len(parts) >= 3} & taken)
+    if collisions:
+        fail('this archive still defines symbols another link input already defines: '
+             + ', '.join(collisions))
     required = (
         # Counters read by BootProgress.c and BootLog.c.
         'native_legacy_swap_validation_calls', 'native_legacy_swap_validation_reason',
