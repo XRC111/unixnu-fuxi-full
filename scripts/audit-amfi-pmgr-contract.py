@@ -106,11 +106,16 @@ words(0xfffffff004a20fbc, (0x12800000, 0xd65f03c0, 0xd65f03c0))
 # is not in this native candidate. Do not infer hardware semantics from its name.
 _kc = ROOT / '.cache/firmware/kernelcache.macho/kernelcache.release.ipad7.decompressed'
 if not _kc.is_file():
-    # The prelink step caches the extracted kernelcache wherever the driver puts
-    # it; find the real file instead of insisting on one layout.
-    _cand = sorted((ROOT / '.cache/firmware').rglob('kernelcache.release.ipad7*'))
+    # The prelink this build runs fetches and decompresses the kernelcache into
+    # <out>/ipsw/<build>/kernelcache.decompressed. The tree is <out>/fuxi/tree, so
+    # the prelink output root is two levels above ROOT. The .cache name above is
+    # what earlier device repositories staged; keep it as the fallback for a tree
+    # that was seeded with one.
+    _cand = sorted((ROOT.parents[1] / 'ipsw').glob('*/kernelcache.decompressed'))
     if not _cand:
-        raise SystemExit('no extracted kernelcache under .cache/firmware')
+        _cand = sorted((ROOT / '.cache/firmware').rglob('kernelcache.release.ipad7*'))
+    if not _cand:
+        raise SystemExit('no extracted kernelcache under out/ipsw or .cache/firmware')
     _kc = _cand[0]
 original = _kc.read_bytes()
 original_meta = macho(original)
