@@ -248,7 +248,11 @@ while i<len(args):
     elif not value.startswith('-W'):cmd.append(value)
     i+=1
 cmd+=['-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-unnecessary-virtual-specifier','-Wno-c99-designator','-Wno-reorder-init-list',
-      '-Wno-deprecated-enum-enum-conversion','-Wno-missing-designated-field-initializers','-Wno-unused-but-set-global',
+      # -Wunused-but-set-global is the Linux clang's, not Apple clang's; the same pair as
+      # build-adreno-metal-plugin.py and build-fuxi-audio-hal.py use, otherwise -Werror makes the unknown
+      # option itself the error.
+      '-Wno-unknown-warning-option','-Wno-unused-but-set-global',
+      '-Wno-deprecated-enum-enum-conversion','-Wno-missing-designated-field-initializers',
       '-I',str(ROOT/'.cache/xnu-work/osfmk')]
 run(cmd,cwd=r['directory'])
 hid_source=ROOT/'kits/sheng/HidInputProbe.cpp'
