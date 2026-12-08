@@ -327,6 +327,11 @@ run([str(buttons_cpp) if str(arg)==str(source) else str(buttons_obj) if str(arg)
 # points LegacyDisplayProbe.cpp calls are still needed, because this archive is force-loaded and every name it
 # imports has to resolve; they get zero-valued definitions, which is the same rule the stage-A stubs follow.
 # The subsystem is absent and says so rather than pretending to be present.
+#
+# The three firmware files have to come from this device. linux-firmware's ath12k/WCN7850/hw2.0 is not a
+# substitute: board-2.bin carries the board's own calibration data, so another board's copy links, boots and
+# then never associates. Any stand-in that only makes the build pass is worse than no Wi-Fi at all, because
+# the result is flashed before anyone finds out.
 import os
 wifi_runtime=os.environ.get('FUXI_WIFI_RUNTIME','legacy')
 require(wifi_runtime in ('legacy','mainline'),'FUXI_WIFI_RUNTIME is legacy or mainline')

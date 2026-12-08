@@ -113,6 +113,11 @@ CI fetches the two source trees and caches them. The firmware is not public, so 
 `WIFI_FW_URL` repository variable (a tar or zip of that directory); when the variable is unset the run warns
 and builds the stub variant instead of failing.
 
+The firmware has to be this device's. `linux-firmware`'s `ath12k/WCN7850/hw2.0` is not a substitute:
+`board-2.bin` carries the board's own calibration data, so another board's copy links, boots, and then never
+associates. A stand-in that only makes the build pass is worse than no Wi-Fi at all, because the result gets
+flashed before anyone finds out.
+
 ## Device support
 
 The original iPadOS userland runs from the IPSW; the home screen and Settings are reached. This table records user-facing device support.
