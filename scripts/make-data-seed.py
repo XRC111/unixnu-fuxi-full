@@ -88,9 +88,15 @@ def make_with_hdiutil(raw: Path, size: int, volume_uuid: str) -> str:
 
     # Step 1: an empty read/write UDIF image, no filesystem yet. -format already implies UDIF, and hdiutil
     # refuses "-format and -type cannot both be specified", which is what the second attempt failed on.
+    #
+    # hdiutil on macOS 26 rejects a bare size-only create with "-format requires -srcfolder or -srcdevice",
+    # so the empty image is made from an empty directory: -format still selects UDRW, and the size still
+    # decides the image length. Both the old and the new hdiutil accept this form.
     image = raw.with_suffix('.dmg')
+    empty_source = raw.parent / 'empty-source'
+    empty_source.mkdir(parents=True, exist_ok=True)
     run(hdiutil, 'create', '-size', f'{size // MIB}m', '-format', 'UDRW', '-layout', 'NONE', '-ov',
-        str(image))
+        '-srcfolder', str(empty_source), str(image))
 
     # Step 2: attach it, write the APFS container onto it, detach. newfs_apfs is hdiutil's own formatter and
     # produces exactly what the kernel and mount_apfs expect.
