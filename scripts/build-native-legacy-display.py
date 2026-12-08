@@ -310,6 +310,23 @@ run([str(dpu_stub_source) if arg==str(process_source) else str(dpu_stub_obj) if 
 fence_stub_source=ROOT/'kits/sheng/BootLogFenceStubs.c'
 fence_stub_obj=OUT/'BootLogFenceStubs.o'
 run([str(fence_stub_source) if arg==str(process_source) else str(fence_stub_obj) if arg==str(process_obj) else arg for arg in process_cmd],cwd=pr['directory'])
+# The staged AGXAccelerator (drivers/NativeAdreno/NativeAdrenoAccelerator.cpp) is not in this build's archive
+# list. GpuPowerProbe.cpp declares its three entry points weak and publishMetal() refuses to go on unless all
+# three are non-null; FuxiButtons.cpp calls the sampler only when it is. ld64 still requires every reference to
+# be defined in a static Mach-O, so these zero-valued definitions stand in - the same rule the stage-A stubs
+# follow. instance_size() returns 0, not the 136 the original IOAcceleratorES class has, so publishMetal stops
+# at its own size check instead of building an accelerator that does not exist. Delete these when the
+# accelerator joins the archive list; they are the only definitions of these four names in the link then.
+gpu_accel_stub_source=OUT/'GpuAcceleratorStubs.c';gpu_accel_stub_obj=OUT/'GpuAcceleratorStubs.o'
+# The asm label is the complete symbol name, so it carries both underscores; a single one would define
+# _GLOBAL__sub_I_... and leave __GLOBAL__sub_I_... undefined, which is the name ld64 reports.
+gpu_accel_stub_source.write_text(
+    'void native_adreno_accelerator_static_init(void) __asm__("__GLOBAL__sub_I_NativeAdrenoAccelerator.cpp");\n'
+    'void native_adreno_accelerator_static_init(void) {}\n'
+    'void *native_adreno_accelerator_allocate(void) { return 0; }\n'
+    'unsigned native_adreno_accelerator_instance_size(void) { return 0; }\n'
+    'void unixnu_sample_task(const char *name) { (void)name; }\n')
+run([str(gpu_accel_stub_source) if arg==str(process_source) else str(gpu_accel_stub_obj) if arg==str(process_obj) else arg for arg in process_cmd],cwd=pr['directory'])
 run([str(gpupower_cpp) if str(arg)==str(source) else str(gpupower_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+['-I',str(ROOT/'drivers/Adreno740'),'-I',str(ROOT/'kits/ArmSmmu4K'),'-I',str(ROOT/'kits/AdrenoFirmware'),'-I',str(ROOT/'kits/AdrenoPM4')],cwd=r['directory'])
 run([str(cpufreq_cpp) if str(arg)==str(source) else str(cpufreq_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
 run([str(buttons_cpp) if str(arg)==str(source) else str(buttons_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
@@ -413,13 +430,13 @@ require(code((keyevents/'NativeKeyStoreEvents.o').read_bytes(),macho((keyevents/
         code(keyevents_late.read_bytes(),macho(keyevents_late.read_bytes())),'Owned event-service instructions unchanged by late init staging')
 run(['xcrun','ar','rcs',archive,late,OUT/'original-bindings.o',OUT/'LegacyDisplayProbe.o',hid_obj,keystore_obj,process_obj,trace_obj,log_obj,reset_obj,
      hid_dir/'NativeHidInput.late.o',hid_dir/'hid-original-bindings.o',keyevents_late,cpufreq_obj,gpupower_obj,
-     buttons_obj,*wifi_objs,backlight_obj,dpu_obj,backlight_class_late,dpu_stub_obj,fence_stub_obj,*touch_objs])
+     buttons_obj,*wifi_objs,backlight_obj,dpu_obj,backlight_class_late,dpu_stub_obj,fence_stub_obj,gpu_accel_stub_obj,*touch_objs])
 sources=[ROOT/'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
          ROOT/'drivers/GopFramebuffer/NativeLegacyRequest.h',source,hid_source,keystore_source,process_source,trace_source,log_source,reset_source,ROOT/'kits/sheng/BootResetCore.h',ROOT/'kits/sheng/BootUiTraceCore.h',ROOT/'kits/sheng/BootUiTraceDetails.h',
          ROOT/'drivers/NativeHidInput/NativeHidInput.cpp',ROOT/'scripts/build-native-hid-input.py',
          ROOT/'drivers/NativeKeyStoreEvents/NativeKeyStoreEvents.cpp',cpufreq_cpp,buttons_cpp,*wifi_sources,backlight_cpp,dpu_cpp,backlight_class_cpp,*backlight_c,
          ROOT/'kits/sheng/GeniI2c.h',ROOT/'kits/sheng/TouchBoard.h',
-         ROOT/'drivers/NativeGeniSpi/GeniSpi.c',ROOT/'drivers/NativeGeniSpi/GeniSpi.h',dpu_stub_source,fence_stub_source]
+         ROOT/'drivers/NativeGeniSpi/GeniSpi.c',ROOT/'drivers/NativeGeniSpi/GeniSpi.h',dpu_stub_source,fence_stub_source,gpu_accel_stub_source]
 print(run(['python3',ROOT/'scripts/build-arm-driver.py','NativeGOPPresenter'],text=True),end='')
 gop=ROOT/'build/native-gop-presenter';gop_late=gop/'NativeGOPPresenter.late.o'
 run([llvm/'llvm-objcopy','--remove-section=__DATA,__mod_init_func','--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
