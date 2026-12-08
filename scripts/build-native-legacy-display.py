@@ -346,8 +346,11 @@ if not wifi_buildable:
     wifi_stub_source.write_text('void fuxi_wifi_probe(void) {}\nvoid fuxi_wifi_link_probe(void) {}\n')
     run([str(wifi_stub_source) if str(arg)==str(process_source) else str(wifi_stub_obj) if str(arg)==str(process_obj) else arg for arg in process_cmd],cwd=pr['directory'])
     wifi_objs=[wifi_stub_obj]
-    print('wifi runtime: '+wifi_runtime+' not built; '
-          +str(nativewifi/'deps/linux')+' or '+str(fwdir/'manifest.json')+' is missing')
+    # Name the input that is actually absent, not both: a run that has the sources and no firmware should not
+    # send anyone looking at deps/linux.
+    wifi_missing=[str(p) for p,ok in ((nativewifi/'deps/linux',(nativewifi/'deps/linux').is_dir()),
+                                      (fwdir/'manifest.json',(fwdir/'manifest.json').is_file())) if not ok]
+    print('wifi runtime: '+wifi_runtime+' not built; missing '+', '.join(wifi_missing))
 else:
     wifi_cpp=ROOT/'kits/sheng/FuxiWifiProbe.cpp';wifi_obj=touch_dir/'FuxiWifiProbe.o'
     run([str(wifi_cpp) if str(arg)==str(source) else str(wifi_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
