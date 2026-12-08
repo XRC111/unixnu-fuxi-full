@@ -92,6 +92,27 @@ The candidate names under `build/native-prelink/` and `build/xnu-prelink/` are w
 repositories staged by hand. Nothing in this tree writes them; they are still read, but only after the real
 prelink output and only for a tree seeded with one.
 
+## Wi-Fi inputs
+
+The `Ath12kWifi` module is built into the display archive, and it needs two inputs that are not this
+repository's to carry:
+
+| Input | Where it comes from |
+| --- | --- |
+| `drivers/Ath12kWifiLegacy/deps/linux` | Linux v7.0.14, sparse: ath12k, MHI host, QRTR, QMI. `tools/fetch-sources.sh` clones it. |
+| `drivers/Ath12kWifiLegacy/deps/freebsd` | FreeBSD releng/15.1 linuxkpi headers. The same script. |
+| WCN7850 firmware (`amss.bin`, `m3.bin`, `board-2.bin`, `manifest.json`) | Extracted from the device; the directory is named by `FUXI_WIFI_FIRMWARE`. |
+
+`build-native-legacy-display.py` builds the module only when both are present. With them, the archive carries
+the driver objects, the in-kernel station and the embedded firmware. Without them it carries stub
+definitions for the two probe entry points `LegacyDisplayProbe.cpp` calls, so the kernel still links and the
+absence is stated in the build log rather than hidden — the archive is force-loaded, so those two names have
+to resolve either way.
+
+CI fetches the two source trees and caches them. The firmware is not public, so CI downloads it from the
+`WIFI_FW_URL` repository variable (a tar or zip of that directory); when the variable is unset the run warns
+and builds the stub variant instead of failing.
+
 ## Device support
 
 The original iPadOS userland runs from the IPSW; the home screen and Settings are reached. This table records user-facing device support.
@@ -102,7 +123,7 @@ The original iPadOS userland runs from the IPSW; the home screen and Settings ar
 | Touch | ✅ | Novatek NT36532E |
 | Display | ⚠️ | Firmware GOP framebuffer handed off to `NativeLegacyDisplay`; the panel is not re-initialised and refresh is a work-loop timer |
 | UFS | ⚠️ | XNU `NativeUfs` root read path and OS/SystemOS windows are verified; UEFI side has no general UFS access |
-| Wi-Fi | ❌ | |
+| Wi-Fi | ❌ | Kernel side builds when the inputs above are present; no firmware load or association has been qualified |
 | Bluetooth | ❌ | |
 | Camera | ❌ | |
 | GPU | ⚠️ | Adreno 740 Metal through `NativeAdreno`; compositing works, but there is no panel-vblank hand-off or DCVS |

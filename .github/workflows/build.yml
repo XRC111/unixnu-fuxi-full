@@ -47,6 +47,11 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
   MTOOLS_SKIP_CHECK: 1
+  # The Wi-Fi module builds from two inputs that never live in the repository: deps/linux (fetched below
+  # into the checkout) and the WCN7850 firmware, which add-wifi-fw-to-addon.py and the kernel's
+  # FuxiWifiFirmware.S read out of this directory. build-native-legacy-display.py reads the same variable,
+  # so a run without the firmware falls back to the stub probe entry points instead of failing.
+  FUXI_WIFI_FIRMWARE: ${{ github.workspace }}/wifi-firmware
 
 jobs:
   image:
@@ -159,6 +164,63 @@ jobs:
             echo "linked kits/NativePrelink -> XnuPrelink"
           fi
           ls -l "$tree/kits" | head -n 20
+      - name: Restore the Wi-Fi driver sources
+        id: wifi-src-cache
+        uses: actions/cache/restore@v4
+        with:
+          # deps/linux (Linux v7.0.14, sparse) and deps/freebsd (releng/15.1, linuxkpi headers) are what
+          # tools/fetch-sources.sh pulls; neither is committed. Keyed on that script so a bump of either pin
+          # re-fetches, and restore + save for the same reason the IPSW windows use it: a failure later in
+          # the job skips every following step, so a post-phase save would never run.
+          path: fuxi/drivers/Ath12kWifiLegacy/deps
+          key: wifi-deps-${{ hashFiles('fuxi/drivers/Ath12kWifiLegacy/tools/fetch-sources.sh') }}
+          enableCrossOsArchive: true
+      - name: Fetch the Wi-Fi driver sources
+        if: steps.wifi-src-cache.outputs.cache-hit != 'true'
+        run: bash "$GITHUB_WORKSPACE/fuxi/drivers/Ath12kWifiLegacy/tools/fetch-sources.sh"
+      - name: Save the Wi-Fi driver sources
+        if: steps.wifi-src-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: fuxi/drivers/Ath12kWifiLegacy/deps
+          key: wifi-deps-${{ hashFiles('fuxi/drivers/Ath12kWifiLegacy/tools/fetch-sources.sh') }}
+          enableCrossOsArchive: true
+      - name: Fetch the WCN7850 firmware
+        # The three files (amss.bin, m3.bin, board-2.bin) and manifest.json are extracted from the device and
+        # never committed. Set the WIFI_FW_URL repository variable to a tar or zip of that directory to have
+        # CI build the Wi-Fi module; without it the build still links, with the stub probe entry points and no
+        # Wi-Fi service, and this step says so instead of failing silently.
+        env:
+          WIFI_FW_URL: ${{ vars.WIFI_FW_URL }}
+        run: |
+          if [ -z "$WIFI_FW_URL" ]; then
+            echo "::warning::WIFI_FW_URL is not set; the Wi-Fi module will not be built in this run"
+            exit 0
+          fi
+          mkdir -p "$FUXI_WIFI_FIRMWARE" "$RUNNER_TEMP/wifi-fw"
+          archive="$RUNNER_TEMP/wifi-fw/firmware"
+          curl -fsSL "$WIFI_FW_URL" -o "$archive"
+          # The host is not part of the contract, so read the format rather than the file name.
+          if unzip -t "$archive" >/dev/null 2>&1; then
+            unzip -oq "$archive" -d "$FUXI_WIFI_FIRMWARE"
+          else
+            tar -xf "$archive" -C "$FUXI_WIFI_FIRMWARE"
+          fi
+          # Accept manifest.json at the root or one directory down, which is what an archive made from the
+          # firmware directory or from its parent looks like respectively.
+          if [ ! -f "$FUXI_WIFI_FIRMWARE/manifest.json" ]; then
+            manifest=$(find "$FUXI_WIFI_FIRMWARE" -maxdepth 3 -name manifest.json | head -n 1)
+            if [ -n "$manifest" ]; then
+              nested=$(dirname "$manifest")
+              if [ "$nested" != "$FUXI_WIFI_FIRMWARE" ]; then
+                cp -R "$nested"/. "$FUXI_WIFI_FIRMWARE"/
+              fi
+            fi
+          fi
+          for name in manifest.json amss.bin m3.bin board-2.bin; do
+            test -s "$FUXI_WIFI_FIRMWARE/$name" || { echo "::error::$name missing from the firmware archive"; exit 1; }
+          done
+          ls -l "$FUXI_WIFI_FIRMWARE"
       - name: Build kernel
         working-directory: unixnu
         # GITHUB_TOKEN reaches prepare-xnu-source.py, which restores the DriverKit headers newer xnu omits

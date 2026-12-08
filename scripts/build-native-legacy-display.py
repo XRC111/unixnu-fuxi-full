@@ -313,57 +313,78 @@ run([str(fence_stub_source) if arg==str(process_source) else str(fence_stub_obj)
 run([str(gpupower_cpp) if str(arg)==str(source) else str(gpupower_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+['-I',str(ROOT/'drivers/Adreno740'),'-I',str(ROOT/'kits/ArmSmmu4K'),'-I',str(ROOT/'kits/AdrenoFirmware'),'-I',str(ROOT/'kits/AdrenoPM4')],cwd=r['directory'])
 run([str(cpufreq_cpp) if str(arg)==str(source) else str(cpufreq_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
 run([str(buttons_cpp) if str(arg)==str(source) else str(buttons_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
-wifi_cpp=ROOT/'kits/sheng/FuxiWifiProbe.cpp';wifi_obj=touch_dir/'FuxiWifiProbe.o'
-run([str(wifi_cpp) if str(arg)==str(source) else str(wifi_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
-wifilink_cpp=ROOT/'kits/sheng/FuxiWifiLink.cpp';wifilink_obj=touch_dir/'FuxiWifiLink.o'
-run([str(wifilink_cpp) if str(arg)==str(source) else str(wifilink_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
-wifimhi_cpp=ROOT/'kits/sheng/FuxiWifiMhi.cpp';wifimhi_obj=touch_dir/'FuxiWifiMhi.o'
-run([str(wifimhi_cpp) if str(arg)==str(source) else str(wifimhi_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+['-I',str(ROOT/'kits/ArmSmmu4K')],cwd=r['directory'])
 # The WiFi module (Ath12kWifi), as UniXNU-sheng's display build adds it: the board code includes its interface header, and the objects the
 # module's builder prints (every global but the nw_wifi_* entry points renamed _nwk*) join the archive. One runtime per kernel (both define
 # the nw_wifi_* entry points), chosen by FUXI_WIFI_RUNTIME:
 #   legacy (default): Ath12kWifi f6bf561, its in-kernel station and WPA2, with FuxiWifiNw21.cpp and FuxiWifiNet.cpp (en0, Apple80211), as
 #                     sheng ran it on iPadOS 17.7.11 21H461 at a57341b; built by scripts/build-native-wifi.py (sheng a57341b)
 #   mainline:         Ath12kWifi 28de7b9, cfg80211/mac80211 and a userspace supplicant, with FuxiWifiNw.cpp; scripts/build-ath12k-wifi.py
+#
+# Two of the module's inputs are not part of this repository: deps/linux is a full kernel source tree the
+# layout step links the driver sources out of, and the WCN7850 firmware sits in a directory outside the
+# checkout. A tree without them cannot build any of the module - the driver objects, the in-kernel station
+# that calls into them and the embedded firmware are one unit - so it builds none of it. The two probe entry
+# points LegacyDisplayProbe.cpp calls are still needed, because this archive is force-loaded and every name it
+# imports has to resolve; they get zero-valued definitions, which is the same rule the stage-A stubs follow.
+# The subsystem is absent and says so rather than pretending to be present.
 import os
 wifi_runtime=os.environ.get('FUXI_WIFI_RUNTIME','legacy')
 require(wifi_runtime in ('legacy','mainline'),'FUXI_WIFI_RUNTIME is legacy or mainline')
 device_dir=(ROOT/'kits/sheng').resolve().parent
 nativewifi=device_dir/('drivers/Ath12kWifiLegacy' if wifi_runtime=='legacy' else 'drivers/Ath12kWifi')
 require((nativewifi/'include/nw_abi.h').exists(),'Ath12kWifi module directory '+str(nativewifi))
-def wifi_compile(cpp,obj):
-    run([str(cpp) if str(arg)==str(source) else str(obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+['-I',str(nativewifi/'include')],cwd=r['directory'])
-wifinw_cpp=ROOT/'kits/sheng'/('FuxiWifiNw21.cpp' if wifi_runtime=='legacy' else 'FuxiWifiNw.cpp');wifinw_obj=touch_dir/'FuxiWifiNw.o'
-wifi_compile(wifinw_cpp,wifinw_obj)
-wifistore_cpp=ROOT/'kits/sheng/FuxiWifiFwStore.cpp';wifistore_obj=touch_dir/'FuxiWifiFwStore.o'
-wifi_compile(wifistore_cpp,wifistore_obj)
-wifi_board_objs=[wifinw_obj,wifistore_obj];wifi_board_sources=[wifinw_cpp,wifistore_cpp]
-if wifi_runtime=='legacy':
-    # The network side's metaclasses are registered late (FuxiWifiNw21.cpp netStart): its static initializer leaves __mod_init_func.
-    wifinet_cpp=ROOT/'kits/sheng/FuxiWifiNet.cpp';wifinet_obj=touch_dir/'FuxiWifiNet.o';wifinet_late=touch_dir/'FuxiWifiNet.late.o'
-    wifi_compile(wifinet_cpp,wifinet_obj)
-    run([llvm/'llvm-objcopy','--remove-section=__DATA,__mod_init_func','--globalize-symbol=__GLOBAL__sub_I_FuxiWifiNet.cpp',wifinet_obj,wifinet_late])
-    wifi_board_objs.append(wifinet_late);wifi_board_sources.append(wifinet_cpp)
-    wifi_module_objs=[Path(l.split(' ',1)[1]) for l in subprocess.check_output(['python3',str(ROOT/'scripts/build-native-wifi.py'),str(nativewifi),str(touch_dir/'ath12k-wifi-legacy')],text=True,timeout=900).splitlines() if l.startswith('OBJ ')]
-    require(len(wifi_module_objs)>=50,'Ath12kWifi f6bf561 objects')
+fwdir=Path(os.environ.get('FUXI_WIFI_FIRMWARE','/home/xiaomi/sadnut-fuxi-local-20261103/wifi-firmware'))
+wifi_buildable=(nativewifi/'deps/linux').is_dir() and (fwdir/'manifest.json').is_file()
+wifi_objs=[];wifi_sources=[]
+if not wifi_buildable:
+    wifi_stub_source=OUT/'FuxiWifiStubs.c';wifi_stub_obj=OUT/'FuxiWifiStubs.o'
+    wifi_stub_source.write_text('void fuxi_wifi_probe(void) {}\nvoid fuxi_wifi_link_probe(void) {}\n')
+    run([str(wifi_stub_source) if str(arg)==str(process_source) else str(wifi_stub_obj) if str(arg)==str(process_obj) else arg for arg in process_cmd],cwd=pr['directory'])
+    wifi_objs=[wifi_stub_obj]
+    print('wifi runtime: '+wifi_runtime+' not built; '
+          +str(nativewifi/'deps/linux')+' or '+str(fwdir/'manifest.json')+' is missing')
 else:
-    wifi_module_objs=[Path(l.split(' ',1)[1]) for l in subprocess.check_output(['python3',str(ROOT/'scripts/build-ath12k-wifi.py'),str(nativewifi),str(touch_dir/'ath12k-wifi')],text=True,timeout=900).splitlines() if l.startswith('OBJ ')]
-    require(len(wifi_module_objs)>100,'Ath12kWifi objects')
-print('wifi runtime: '+wifi_runtime+' module '+str(nativewifi)+' objects '+str(len(wifi_module_objs)))
-mhi_obj=touch_dir/'MhiBoot.o'
-run([str(ROOT/'kits/sheng/MhiBoot.c') if str(arg)==str(process_source) else str(mhi_obj) if str(arg)==str(process_obj) else arg for arg in process_cmd]+['-I',str(ROOT/'kits/sheng')],cwd=pr['directory'])
-# The WCN7850 files (wifi-firmware/manifest.json) go into the kernel as zlib streams: DarwinBoot loads no kernel.macho over 128 MiB.
-import zlib
-fwdir=Path('/home/xiaomi/sadnut-fuxi-local-20261103/wifi-firmware')
-for name,want in json.loads((fwdir/'manifest.json').read_text())['files'].items():
-    raw=(fwdir/name).read_bytes()
-    require(hashlib.sha256(raw).hexdigest()==want['sha256'] and len(raw)==want['bytes'],'WCN7850 firmware '+name)
-    packed=zlib.compress(raw,9)
-    require(zlib.decompress(packed)==raw,'zlib round trip '+name)
-    target=fwdir/(name+'.zlib')
-    if not target.exists() or target.read_bytes()!=packed:target.write_bytes(packed)
-fw_obj=touch_dir/'FuxiWifiFirmware.o'
-run(['xcrun','clang','-target','arm64-apple-ios17.0','-c',ROOT/'kits/sheng/FuxiWifiFirmware.S','-o',fw_obj])
+    wifi_cpp=ROOT/'kits/sheng/FuxiWifiProbe.cpp';wifi_obj=touch_dir/'FuxiWifiProbe.o'
+    run([str(wifi_cpp) if str(arg)==str(source) else str(wifi_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
+    wifilink_cpp=ROOT/'kits/sheng/FuxiWifiLink.cpp';wifilink_obj=touch_dir/'FuxiWifiLink.o'
+    run([str(wifilink_cpp) if str(arg)==str(source) else str(wifilink_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd],cwd=r['directory'])
+    wifimhi_cpp=ROOT/'kits/sheng/FuxiWifiMhi.cpp';wifimhi_obj=touch_dir/'FuxiWifiMhi.o'
+    run([str(wifimhi_cpp) if str(arg)==str(source) else str(wifimhi_obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+['-I',str(ROOT/'kits/ArmSmmu4K')],cwd=r['directory'])
+    def wifi_compile(cpp,obj):
+        run([str(cpp) if str(arg)==str(source) else str(obj) if str(arg)==str(OUT/'LegacyDisplayProbe.o') else arg for arg in cmd]+['-I',str(nativewifi/'include')],cwd=r['directory'])
+    wifinw_cpp=ROOT/'kits/sheng'/('FuxiWifiNw21.cpp' if wifi_runtime=='legacy' else 'FuxiWifiNw.cpp');wifinw_obj=touch_dir/'FuxiWifiNw.o'
+    wifi_compile(wifinw_cpp,wifinw_obj)
+    wifistore_cpp=ROOT/'kits/sheng/FuxiWifiFwStore.cpp';wifistore_obj=touch_dir/'FuxiWifiFwStore.o'
+    wifi_compile(wifistore_cpp,wifistore_obj)
+    wifi_board_objs=[wifinw_obj,wifistore_obj];wifi_board_sources=[wifinw_cpp,wifistore_cpp]
+    if wifi_runtime=='legacy':
+        # The network side's metaclasses are registered late (FuxiWifiNw21.cpp netStart): its static initializer leaves __mod_init_func.
+        wifinet_cpp=ROOT/'kits/sheng/FuxiWifiNet.cpp';wifinet_obj=touch_dir/'FuxiWifiNet.o';wifinet_late=touch_dir/'FuxiWifiNet.late.o'
+        wifi_compile(wifinet_cpp,wifinet_obj)
+        run([llvm/'llvm-objcopy','--remove-section=__DATA,__mod_init_func','--globalize-symbol=__GLOBAL__sub_I_FuxiWifiNet.cpp',wifinet_obj,wifinet_late])
+        wifi_board_objs.append(wifinet_late);wifi_board_sources.append(wifinet_cpp)
+        wifi_module_objs=[Path(l.split(' ',1)[1]) for l in subprocess.check_output(['python3',str(ROOT/'scripts/build-native-wifi.py'),str(nativewifi),str(touch_dir/'ath12k-wifi-legacy')],text=True,timeout=900).splitlines() if l.startswith('OBJ ')]
+        require(len(wifi_module_objs)>=50,'Ath12kWifi f6bf561 objects')
+    else:
+        wifi_module_objs=[Path(l.split(' ',1)[1]) for l in subprocess.check_output(['python3',str(ROOT/'scripts/build-ath12k-wifi.py'),str(nativewifi),str(touch_dir/'ath12k-wifi')],text=True,timeout=900).splitlines() if l.startswith('OBJ ')]
+        require(len(wifi_module_objs)>100,'Ath12kWifi objects')
+    print('wifi runtime: '+wifi_runtime+' module '+str(nativewifi)+' objects '+str(len(wifi_module_objs)))
+    mhi_obj=touch_dir/'MhiBoot.o'
+    run([str(ROOT/'kits/sheng/MhiBoot.c') if str(arg)==str(process_source) else str(mhi_obj) if str(arg)==str(process_obj) else arg for arg in process_cmd]+['-I',str(ROOT/'kits/sheng')],cwd=pr['directory'])
+    # The WCN7850 files (wifi-firmware/manifest.json) go into the kernel as zlib streams: DarwinBoot loads no kernel.macho over 128 MiB.
+    import zlib
+    for name,want in json.loads((fwdir/'manifest.json').read_text())['files'].items():
+        raw=(fwdir/name).read_bytes()
+        require(hashlib.sha256(raw).hexdigest()==want['sha256'] and len(raw)==want['bytes'],'WCN7850 firmware '+name)
+        packed=zlib.compress(raw,9)
+        require(zlib.decompress(packed)==raw,'zlib round trip '+name)
+        target=fwdir/(name+'.zlib')
+        if not target.exists() or target.read_bytes()!=packed:target.write_bytes(packed)
+    fw_obj=touch_dir/'FuxiWifiFirmware.o'
+    run(['xcrun','clang','-target','arm64-apple-ios17.0','-c',ROOT/'kits/sheng/FuxiWifiFirmware.S','-o',fw_obj])
+    wifi_objs=[wifi_obj,wifilink_obj,wifimhi_obj,*wifi_board_objs,*wifi_module_objs,mhi_obj,fw_obj]
+    wifi_sources=[wifi_cpp,wifilink_cpp,wifimhi_cpp,*wifi_board_sources,
+                  ROOT/'kits/sheng/FuxiWifiClock.h',ROOT/'kits/sheng/MhiBoot.c',ROOT/'kits/sheng/FuxiWifiFirmware.S']
 touch_c=[ROOT/'drivers/NativeGeniSpi/GeniSpi.c']
 touch_objs=[]
 for src in touch_c+backlight_c:
@@ -384,11 +405,11 @@ require(code((keyevents/'NativeKeyStoreEvents.o').read_bytes(),macho((keyevents/
         code(keyevents_late.read_bytes(),macho(keyevents_late.read_bytes())),'Owned event-service instructions unchanged by late init staging')
 run(['xcrun','ar','rcs',archive,late,OUT/'original-bindings.o',OUT/'LegacyDisplayProbe.o',hid_obj,keystore_obj,process_obj,trace_obj,log_obj,reset_obj,
      hid_dir/'NativeHidInput.late.o',hid_dir/'hid-original-bindings.o',keyevents_late,cpufreq_obj,gpupower_obj,
-     buttons_obj,wifi_obj,wifilink_obj,wifimhi_obj,*wifi_board_objs,*wifi_module_objs,mhi_obj,fw_obj,backlight_obj,dpu_obj,backlight_class_late,dpu_stub_obj,fence_stub_obj,*touch_objs])
+     buttons_obj,*wifi_objs,backlight_obj,dpu_obj,backlight_class_late,dpu_stub_obj,fence_stub_obj,*touch_objs])
 sources=[ROOT/'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
          ROOT/'drivers/GopFramebuffer/NativeLegacyRequest.h',source,hid_source,keystore_source,process_source,trace_source,log_source,reset_source,ROOT/'kits/sheng/BootResetCore.h',ROOT/'kits/sheng/BootUiTraceCore.h',ROOT/'kits/sheng/BootUiTraceDetails.h',
          ROOT/'drivers/NativeHidInput/NativeHidInput.cpp',ROOT/'scripts/build-native-hid-input.py',
-         ROOT/'drivers/NativeKeyStoreEvents/NativeKeyStoreEvents.cpp',cpufreq_cpp,buttons_cpp,wifi_cpp,wifilink_cpp,wifimhi_cpp,*wifi_board_sources,ROOT/'kits/sheng/FuxiWifiClock.h',ROOT/'kits/sheng/MhiBoot.c',ROOT/'kits/sheng/FuxiWifiFirmware.S',backlight_cpp,dpu_cpp,backlight_class_cpp,*backlight_c,
+         ROOT/'drivers/NativeKeyStoreEvents/NativeKeyStoreEvents.cpp',cpufreq_cpp,buttons_cpp,*wifi_sources,backlight_cpp,dpu_cpp,backlight_class_cpp,*backlight_c,
          ROOT/'kits/sheng/GeniI2c.h',ROOT/'kits/sheng/TouchBoard.h',
          ROOT/'drivers/NativeGeniSpi/GeniSpi.c',ROOT/'drivers/NativeGeniSpi/GeniSpi.h',dpu_stub_source,fence_stub_source]
 print(run(['python3',ROOT/'scripts/build-arm-driver.py','NativeGOPPresenter'],text=True),end='')

@@ -43,3 +43,7 @@ __pycache__/
 *.key
 .env
 local.toml
+
+# Source trees the Wi-Fi module builds against, fetched by
+# drivers/Ath12kWifiLegacy/tools/fetch-sources.sh (they are not this repository's to carry)
+/drivers/*/deps/
