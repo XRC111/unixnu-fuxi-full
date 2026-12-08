@@ -280,30 +280,39 @@ jobs:
           [ -n "$trust" ] || { echo "::error::restore trust cache missing"; exit 1; }
           echo "UNIXNU_RESTORE_RAMDISK=$ramdisk" >> "$GITHUB_ENV"
           echo "UNIXNU_RESTORE_TRUST=$trust" >> "$GITHUB_ENV"
+      - name: Build the GPU plugin and its trust bundle
+        working-directory: unixnu
+        # build-boot-image.sh builds these inside the assembled tree, where Turnip, the bridge and the
+        # reference inputs live, and the order is the point: build-original-system-trust.py writes the
+        # original-system bundle, the plugin is built against it, and make-owner-trust-bundle.py wraps the
+        # plugin's CDHashes around those unchanged Apple modules. The workflow used to look for the
+        # original-system bundle before anything had built it, and never built the plugin at all.
+        run: |
+          out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
+          tree="$out/tree"
+          cd "$tree"
+          if [ ! -f build/original-static-system-trust/original-static-system.bundle ]; then
+            python3 scripts/build-original-system-trust.py
+          fi
+          python3 scripts/build-adreno-metal-plugin.py
+          python3 scripts/make-owner-trust-bundle.py
+          bundle="$tree/build/adreno-metal-plugin/owner-trust.bundle"
+          [ -f "$bundle" ] || { echo "::error::owner trust bundle was not produced"; exit 1; }
+          echo "UNIXNU_TREE=$tree" >> "$GITHUB_ENV"
+          echo "UNIXNU_OWNER_TRUST=$bundle" >> "$GITHUB_ENV"
       - name: Build the GPU addon
         working-directory: unixnu
         run: |
           # AGENTS.md requires --gpu-addon on the payload: the kernel writes this file into the Data volume at
-          # boot, and without it the Metal plugin has nothing to load.
-          python3 scripts/make-gpu-addon.py --device "$GITHUB_WORKSPACE/fuxi" \
-            --output "$RUNNER_TEMP/fuxi-gpu-addon.ngpu"
-          ls -l "$RUNNER_TEMP/fuxi-gpu-addon.ngpu"
-          echo "UNIXNU_GPU_ADDON=$RUNNER_TEMP/fuxi-gpu-addon.ngpu" >> "$GITHUB_ENV"
-      - name: Build the owner trust bundle
-        working-directory: unixnu
-        run: |
-          # The original two Apple modules alone leave the AdrenoMetal plugin untrusted, and AMFI then stops
-          # the boot at the logo. make-owner-trust-bundle.py adds the plugin CDHashes to a bundle that keeps
-          # the original modules unchanged, which is what --owner-trust-cache has to receive.
-          out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
-          bundle="$out/tree/build/adreno-metal-plugin/owner-trust.bundle"
-          mkdir -p "$(dirname "$bundle")"
-          base=$(find "$out" -name 'original-static-system.bundle' | head -n 1)
-          [ -n "$base" ] || { echo "::error::original trust bundle missing; build the payload once first"; exit 1; }
-          cp "$base" "$(dirname "$bundle")/original-static-system.bundle"
-          ( cd "$out/tree" && python3 scripts/make-owner-trust-bundle.py )
-          [ -f "$bundle" ] || { echo "::error::owner trust bundle was not produced"; exit 1; }
-          echo "UNIXNU_OWNER_TRUST=$bundle" >> "$GITHUB_ENV"
+          # boot, and without it the Metal plugin has nothing to load. make-gpu-addon.py takes the output as a
+          # positional argument and reads the plugin from <tree>/build/adreno-metal-plugin, which the step
+          # above has just built; --publish adds the marker AMFI wants before it will run the plugin.
+          addon="$RUNNER_TEMP/fuxi-gpu-addon.ngpu"
+          rm -f "$addon"
+          cd "$UNIXNU_TREE"
+          python3 scripts/make-gpu-addon.py --publish "$addon"
+          ls -l "$addon"
+          echo "UNIXNU_GPU_ADDON=$addon" >> "$GITHUB_ENV"
       - name: Build payload
         working-directory: unixnu
         run: |
