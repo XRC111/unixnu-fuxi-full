@@ -273,7 +273,11 @@ jobs:
       - name: Fetch the restore ramdisk and the trust caches
         working-directory: unixnu
         run: |
-          ./unixnu ipsw fetch RestoreRamDisk RestoreTrustCache --device "$GITHUB_WORKSPACE/fuxi"
+          # StaticTrustCache and Cryptex1,SystemTrustCache are the two unchanged Apple trust modules the
+          # owner bundle wraps; board.toml lists them in ipsw.fetch. The restore pair is for the payload's
+          # own ramdisk, which is a different thing.
+          ./unixnu ipsw fetch RestoreRamDisk RestoreTrustCache StaticTrustCache "Cryptex1,SystemTrustCache" \
+            --device "$GITHUB_WORKSPACE/fuxi"
           ramdisk=$(ls out/ipsw/*/*.dmg | head -n 1)
           [ -n "$ramdisk" ] || { echo "::error::restore ramdisk missing"; exit 1; }
           trust=$(ls out/ipsw/*/*.dmg.trustcache | head -n 1)
@@ -290,10 +294,13 @@ jobs:
         run: |
           out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
           tree="$out/tree"
+          # The tree's build-original-system-trust.py wants the whole restore image at refer/*.ipsw, which a
+          # CI run does not carry (8 GiB). This reads the two components unixnu fetched instead; it finds
+          # them by their pinned digests and refuses anything that does not rebuild the same bundle.
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/make-original-system-trust.py" \
+            --ipsw-dir "$out/ipsw/21H461" \
+            --output "$tree/build/original-static-system-trust/original-static-system.bundle"
           cd "$tree"
-          if [ ! -f build/original-static-system-trust/original-static-system.bundle ]; then
-            python3 scripts/build-original-system-trust.py
-          fi
           python3 scripts/build-adreno-metal-plugin.py
           python3 scripts/make-owner-trust-bundle.py
           bundle="$tree/build/adreno-metal-plugin/owner-trust.bundle"
