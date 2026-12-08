@@ -297,8 +297,10 @@ jobs:
           # The tree's build-original-system-trust.py wants the whole restore image at refer/*.ipsw, which a
           # CI run does not carry (8 GiB). This reads the two components unixnu fetched instead; it finds
           # them by their pinned digests and refuses anything that does not rebuild the same bundle.
+          # out/ipsw, not $out/ipsw: the windows and components go to ctx.out_root/ipsw, and out_root is
+          # unixnu/out whether or not a device is selected (same reason as the OS/SystemOS fetch above).
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/make-original-system-trust.py" \
-            --ipsw-dir "$out/ipsw/21H461" \
+            --ipsw-dir "out/ipsw/21H461" \
             --output "$tree/build/original-static-system-trust/original-static-system.bundle"
           cd "$tree"
           python3 scripts/build-adreno-metal-plugin.py
