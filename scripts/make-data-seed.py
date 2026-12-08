@@ -40,8 +40,10 @@ HERE = Path(__file__).resolve().parent
 
 # APFS object types and offsets this script writes into. apfs_superblock_t starts with obj_phys_t, so
 # o_cksum is at 0, o_type at 0x18 and the APSB magic at 0x20; apfs_vol_uuid follows apfs_total_blocks_freed
-# at 0x108.
-OBJECT_TYPE_FS = 0x400
+# at 0x108. o_type keeps the object type in its low 16 bits and flags above them, and a volume superblock's
+# type is OBJECT_TYPE_FS (0x0d), not a byte value.
+OBJECT_TYPE_FS = 0x0000000D
+OBJECT_TYPE_MASK = 0x0000FFFF
 VOLUME_MAGIC_AT = 0x20
 VOLUME_TYPE_AT = 0x18
 VOLUME_UUID_AT = 0x108
@@ -66,6 +68,7 @@ def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
     """
     want = uuid.UUID(volume_uuid).bytes
     patched = 0
+    seen = 0
     with image.open('r+b') as handle:
         offset, length = 0, image.stat().st_size
         while offset < length:
@@ -77,7 +80,8 @@ def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
             for rel in range(0, len(data) - PAGE + 1, PAGE):
                 if data[rel + VOLUME_MAGIC_AT:rel + VOLUME_MAGIC_AT + 4] != b'APSB':
                     continue
-                if struct.unpack_from('<I', data, rel + VOLUME_TYPE_AT)[0] != OBJECT_TYPE_FS:
+                seen += 1
+                if struct.unpack_from('<I', data, rel + VOLUME_TYPE_AT)[0] & OBJECT_TYPE_MASK != OBJECT_TYPE_FS:
                     continue
                 data[rel + VOLUME_UUID_AT:rel + VOLUME_UUID_AT + 16] = want
                 struct.pack_into('<Q', data, rel, 0)
@@ -88,6 +92,11 @@ def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
                 handle.seek(offset)
                 handle.write(data)
             offset += len(data)
+    if not patched:
+        # Say what the scan actually saw: no magic at all means the image is not what this expects, while
+        # magic without the FS type means the object layout moved under it.
+        raise SystemExit(f'no APFS volume superblock to carry the UUID ({seen} APSB object(s) scanned, '
+                         f'none with OBJECT_TYPE_FS)')
 
     # Read the image back instead of trusting the write: a UUID that did not land would only show up when
     # the device cannot find the volume it is supposed to mount.
@@ -202,6 +211,8 @@ def make_with_hdiutil(raw: Path, size: int, volume_uuid: str) -> str:
                              f'  stderr: {formatted.stderr.strip()}')
         # Read the bytes back through the raw character device. The size is the whole container, so a dd of
         # the device yields exactly `size` bytes; a timing out dd is a real failure, not a partial success.
+        # sync first: newfs_apfs has just written this, and the raw read should not race its flush.
+        subprocess.run(['sync'], capture_output=True)
         source = '/dev/r' + device.split('/')[-1]
         result = subprocess.run(
             [dd, f'if={source}', f'of={raw}', f'bs={MIB}', f'count={size // MIB}'],
