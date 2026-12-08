@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,76 @@ MIB = 1024 ** 2
 PAGE = 4096
 LABEL = 'Data'
 HERE = Path(__file__).resolve().parent
+
+# APFS object types and offsets this script writes into. apfs_superblock_t starts with obj_phys_t, so
+# o_cksum is at 0, o_type at 0x18 and the APSB magic at 0x20; apfs_vol_uuid follows apfs_total_blocks_freed
+# at 0x108.
+OBJECT_TYPE_FS = 0x400
+VOLUME_MAGIC_AT = 0x20
+VOLUME_TYPE_AT = 0x18
+VOLUME_UUID_AT = 0x108
+
+
+def fletcher64(data: bytes) -> int:
+    """The checksum APFS seals an object with: Fletcher-64 over the block, its own field counted as zero."""
+    sum1 = sum2 = 0
+    for word in struct.unpack(f'<{len(data) // 4}I', data):
+        sum1 = (sum1 + word) % 0xFFFFFFFF
+        sum2 = (sum2 + sum1) % 0xFFFFFFFF
+    return (sum2 << 32) | sum1
+
+
+def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
+    """Write the volume UUID into every APFS volume superblock and re-seal each block.
+
+    newfs_apfs used to take -u for this and macOS 26 dropped it (the option was never in its man page).
+    The kernel finds the Data volume by UUID, so the value still has to be there. Each superblock is
+    patched and its o_cksum recomputed over the block with the field zeroed, which is how APFS seals it,
+    and every copy is written because a container can carry more than one.
+    """
+    want = uuid.UUID(volume_uuid).bytes
+    patched = 0
+    with image.open('r+b') as handle:
+        offset, length = 0, image.stat().st_size
+        while offset < length:
+            handle.seek(offset)
+            data = bytearray(handle.read(16 * MIB))
+            if not data:
+                break
+            changed = False
+            for rel in range(0, len(data) - PAGE + 1, PAGE):
+                if data[rel + VOLUME_MAGIC_AT:rel + VOLUME_MAGIC_AT + 4] != b'APSB':
+                    continue
+                if struct.unpack_from('<I', data, rel + VOLUME_TYPE_AT)[0] != OBJECT_TYPE_FS:
+                    continue
+                data[rel + VOLUME_UUID_AT:rel + VOLUME_UUID_AT + 16] = want
+                struct.pack_into('<Q', data, rel, 0)
+                struct.pack_into('<Q', data, rel, fletcher64(bytes(data[rel:rel + PAGE])))
+                patched += 1
+                changed = True
+            if changed:
+                handle.seek(offset)
+                handle.write(data)
+            offset += len(data)
+
+    # Read the image back instead of trusting the write: a UUID that did not land would only show up when
+    # the device cannot find the volume it is supposed to mount.
+    confirmed = 0
+    with image.open('rb') as handle:
+        offset, length = 0, image.stat().st_size
+        while offset < length:
+            handle.seek(offset)
+            data = handle.read(16 * MIB)
+            if not data:
+                break
+            for rel in range(0, len(data) - PAGE + 1, PAGE):
+                if (data[rel + VOLUME_MAGIC_AT:rel + VOLUME_MAGIC_AT + 4] == b'APSB'
+                        and data[rel + VOLUME_UUID_AT:rel + VOLUME_UUID_AT + 16] == want):
+                    confirmed += 1
+            offset += len(data)
+    if patched != confirmed:
+        raise SystemExit(f'{patched} volume superblock(s) patched, {confirmed} read back with the UUID')
+    return patched
 
 
 def load_packer():
@@ -112,9 +183,23 @@ def make_with_hdiutil(raw: Path, size: int, volume_uuid: str) -> str:
 
     try:
         # Format the whole device, pinning the volume UUID the kernel will look for. APFS is
-        # case-insensitive by default, which is what a Data volume is. Without -u newfs_apfs
-        # generates a random UUID and the kernel never finds the volume it just mounted.
-        run(newfs, '-v', LABEL, '-u', volume_uuid, device)
+        # case-insensitive by default, which is what a Data volume is. newfs_apfs used to take -u for the
+        # UUID, but that option was never in its man page and macOS 26 removed it: there the volume is
+        # formatted without it and the UUID is written into the superblock afterwards.
+        formatted = subprocess.run([str(newfs), '-v', LABEL, '-u', str(volume_uuid), str(device)],
+                                   capture_output=True, text=True)
+        if formatted.returncode == 0:
+            print('+', newfs, '-v', LABEL, '-u', volume_uuid, device, flush=True)
+            write_uuid = False
+        elif 'unknown option' in formatted.stderr and '-u' in formatted.stderr:
+            print('+', newfs, '-v', LABEL, device,
+                  '   (this newfs_apfs has no -u; the UUID is written into the superblock below)', flush=True)
+            run(newfs, '-v', LABEL, device)
+            write_uuid = True
+        else:
+            raise SystemExit(f'{newfs} failed ({formatted.returncode}):\n'
+                             f'  command: {newfs} -v {LABEL} -u {volume_uuid} {device}\n'
+                             f'  stderr: {formatted.stderr.strip()}')
         # Read the bytes back through the raw character device. The size is the whole container, so a dd of
         # the device yields exactly `size` bytes; a timing out dd is a real failure, not a partial success.
         source = '/dev/r' + device.split('/')[-1]
@@ -128,6 +213,11 @@ def make_with_hdiutil(raw: Path, size: int, volume_uuid: str) -> str:
 
     if raw.stat().st_size != size:
         raise SystemExit(f'the raw copy is {raw.stat().st_size} bytes, not the {size} requested')
+    if write_uuid:
+        count = patch_volume_uuid(raw, volume_uuid)
+        if not count:
+            raise SystemExit('no APFS volume superblock was found to carry the volume UUID')
+        print(f'wrote the volume UUID into {count} APFS volume superblock(s)', flush=True)
     return 'hdiutil'
 
 
