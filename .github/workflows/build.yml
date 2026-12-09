@@ -95,9 +95,11 @@ jobs:
           "$dir/Contents/Developer/usr/bin/xcodebuild" -version
       - name: Install host tools
         run: |
-          # glslang and ninja are what the Turnip build looks for by name; naming them here keeps the
-          # failure at the install step rather than twenty minutes into the Mesa build.
-          brew install llvm lld mtools dtc openssl@3 glslang ninja
+          # Every one of these is looked up by name later: glslang and ninja by the Turnip build, glslc and
+          # spirv-val by gen-turnip-smoke-shaders.py, and the Vulkan headers by the host smoke test that
+          # records the replay the plugin embeds. Naming them here keeps a missing tool at the install step
+          # instead of twenty minutes into a Mesa build.
+          brew install llvm lld mtools dtc openssl@3 glslang ninja shaderc spirv-tools vulkan-headers
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
@@ -340,7 +342,12 @@ jobs:
           done
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-turnip-source.py" --tree "$tree"
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-metal-translator.py" --tree "$tree"
+          # Both targets of the same Mesa source. The tablet library is what the plugin links; the host one
+          # is what records the replay - gen-turnip-replay.py drives the host plugin_smoke against the host
+          # copy of the kernel stack and embeds the first submission's command buffers for prefix replay on
+          # the device. build-adreno-metal-plugin.py calls it unconditionally.
           python3 scripts/build-turnip-darwin.py --target ios
+          python3 scripts/build-turnip-darwin.py --target host
           python3 scripts/build-adreno-metal-plugin.py
           python3 scripts/make-owner-trust-bundle.py
           bundle="$tree/build/adreno-metal-plugin/owner-trust.bundle"
