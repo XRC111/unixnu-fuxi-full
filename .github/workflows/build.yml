@@ -388,19 +388,26 @@ jobs:
         run: ./unixnu build firmware --device "$GITHUB_WORKSPACE/fuxi" --uefi "$GITHUB_WORKSPACE/uefi-fuxi" --target DEBUG
       - name: Pack the boot image
         run: |
-          # bootimage.py, not `unixnu bootimg`: the rules require header_version 3, and this is the generator
-          # that writes it.
+          set -e
+          # Absolute: `unixnu status` reports the output relative to the unixnu checkout (out/fuxi), and
+          # every path below is used from the workspace root.
           out=$(cd unixnu && ./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
+          out="$(cd "unixnu/$out" && pwd)"
+          # mkbootimg.py, not `unixnu bootimg`: the latter defaults to header_version 0, and the deliverable
+          # is version 3. The generator lives in Resources/Scripts of the uefi-fuxi checkout; there is no
+          # uefi-fuxi/scripts/bootimage.py, which is the name the packaging rules used to name.
           mkdir -p "$RUNNER_TEMP/image"
-          python3 uefi-fuxi/scripts/bootimage.py \
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/make-boot-image.py" \
+            --mkbootimg "$GITHUB_WORKSPACE/uefi-fuxi/Resources/Scripts/mkbootimg.py" \
             --ramdisk "$out/payload/payload.img" \
-            -o "$RUNNER_TEMP/image/boot.img"
-          cat "$out/boot/bootimage.json" 2>/dev/null || true
+            --output "$RUNNER_TEMP/image/boot.img" \
+            --report "$out/boot/bootimage.json"
           ls -l "$RUNNER_TEMP/image/boot.img"
       - name: Check the deliverable
         run: |
           set -e
           out=$(cd unixnu && ./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
+          out="$(cd "unixnu/$out" && pwd)"
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/check-deliverable.py" \
             "$out/payload/payload.json" "$out/payload/payload.img" "$out/boot/bootimage.json"
       - name: Encrypt the boot image

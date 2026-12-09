@@ -75,6 +75,7 @@ Beyond the arguments the board generates, these are the fuxi-specific switches a
 | `scripts/read-sheng-log.py` | decode the UFS log window pulled from userdata |
 | `scripts/make-original-system-trust.py` | assemble the original static/System trust bundle from the fetched IPSW components |
 | `scripts/prepare-turnip-source.py` | fetch the pinned Mesa source, apply `patches/mesa/`, build the meson venv and bison |
+| `scripts/make-boot-image.py` | pack `payload.img` with `mkbootimg.py` at header_version 3 and record what the image actually says |
 | `ci/decrypt-boot-image.sh` | decrypt a CI artifact with the recipient private key |
 
 ## The prelinked candidate
