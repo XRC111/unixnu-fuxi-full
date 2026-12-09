@@ -41,6 +41,9 @@ __pycache__/
 *.fw
 *.pem
 *.key
+# The one public key that has to be in the repository: the CI encryption step reads it to seal the boot
+# image. Its private half is what stays out, and this rule is why that is the default.
+!ci/boot-image-recipient.pem
 .env
 local.toml
 
