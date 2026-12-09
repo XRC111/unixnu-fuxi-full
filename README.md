@@ -118,6 +118,24 @@ The firmware has to be this device's. `linux-firmware`'s `ath12k/WCN7850/hw2.0` 
 associates. A stand-in that only makes the build pass is worse than no Wi-Fi at all, because the result gets
 flashed before anyone finds out.
 
+## The CI artifact
+
+A run publishes one artifact, `fuxi-boot-image-encrypted-<attempt>`, holding `boot.img` and
+`kernel.macho.gz` encrypted with a random 256-bit key, that key encrypted to the RSA public key in
+[`ci/boot-image-recipient.pem`](ci/boot-image-recipient.pem), and a SHA-256 of each plaintext. The private
+half is deliberately not in this repository: it is the one thing that opens a build, so it travels out of
+band and a leak of the repository does not expose a boot image.
+
+unpack it with the script next to the key:
+
+```sh
+ci/decrypt-boot-image.sh /path/to/recipient.key fuxi-boot-image-encrypted-1 out/
+```
+
+It decrypts the key first, then each file, and refuses to finish unless every plaintext matches the digest
+the build published beside it - a wrong key and a truncated download both look like garbage bytes and both
+should stop here rather than at the flashing step.
+
 ## Device support
 
 The original iPadOS userland runs from the IPSW; the home screen and Settings are reached. This table records user-facing device support.

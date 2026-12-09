@@ -95,7 +95,9 @@ jobs:
           "$dir/Contents/Developer/usr/bin/xcodebuild" -version
       - name: Install host tools
         run: |
-          brew install llvm lld mtools dtc openssl@3
+          # glslang and ninja are what the Turnip build looks for by name; naming them here keeps the
+          # failure at the install step rather than twenty minutes into the Mesa build.
+          brew install llvm lld mtools dtc openssl@3 glslang ninja
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
@@ -284,6 +286,14 @@ jobs:
           [ -n "$trust" ] || { echo "::error::restore trust cache missing"; exit 1; }
           echo "UNIXNU_RESTORE_RAMDISK=$ramdisk" >> "$GITHUB_ENV"
           echo "UNIXNU_RESTORE_TRUST=$trust" >> "$GITHUB_ENV"
+      - name: Restore the Turnip inputs
+        # Mesa source, the meson venv and the pinned bison. Keyed on the pin file and the patch set, so a
+        # changed commit or a changed patch is a different cache rather than a stale source tree that the
+        # patch step then refuses to apply.
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/turnip-cache
+          key: turnip-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/patches/mesa/*.patch') }}
       - name: Build the GPU plugin and its trust bundle
         working-directory: unixnu
         # build-boot-image.sh builds these inside the assembled tree, where Turnip, the bridge and the
@@ -292,8 +302,12 @@ jobs:
         # plugin's CDHashes around those unchanged Apple modules. The workflow used to look for the
         # original-system bundle before anything had built it, and never built the plugin at all.
         run: |
+          set -e
           out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
-          tree="$out/tree"
+          # Absolute: the step changes into the tree, and every path below is resolved from either the
+          # unixnu checkout or the tree, so a relative $tree would silently point at a directory that does
+          # not exist after the cd.
+          tree="$(cd "$out/tree" && pwd)"
           # The tree's build-original-system-trust.py wants the whole restore image at refer/*.ipsw, which a
           # CI run does not carry (8 GiB). This reads the two components unixnu fetched instead; it finds
           # them by their pinned digests and refuses anything that does not rebuild the same bundle.
@@ -303,6 +317,18 @@ jobs:
             --ipsw-dir "out/ipsw/21H461" \
             --output "$tree/build/original-static-system-trust/original-static-system.bundle"
           cd "$tree"
+          # Turnip first: build-adreno-metal-plugin.py links libvulkan_freedreno.dylib and stops if it is
+          # absent. The Mesa source, the meson venv and bison all live under .cache/, which the tree is
+          # assembled without, so they are restored from the cache kept outside it - the tree is rebuilt on
+          # every run and a cache inside it would never survive.
+          mkdir -p .cache
+          for name in mesa-work mesa-venv mesa-tools; do
+            mkdir -p "$RUNNER_TEMP/turnip-cache/$name"
+            rm -rf ".cache/$name"
+            ln -s "$RUNNER_TEMP/turnip-cache/$name" ".cache/$name"
+          done
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-turnip-source.py" --tree "$tree"
+          python3 scripts/build-turnip-darwin.py --target ios
           python3 scripts/build-adreno-metal-plugin.py
           python3 scripts/make-owner-trust-bundle.py
           bundle="$tree/build/adreno-metal-plugin/owner-trust.bundle"
@@ -361,6 +387,14 @@ jobs:
       - name: Encrypt the boot image
         run: |
           openssl="$(brew --prefix openssl@3)/bin/openssl"
+          # The public half only. The private half is handed over out of band and is not in this repository,
+          # so a missing or empty public key means nobody could ever open this run's artifact: say that here
+          # rather than letting openssl fail on a file path.
+          recipient="$GITHUB_WORKSPACE/fuxi/ci/boot-image-recipient.pem"
+          case "$("$openssl" pkey -pubin -in "$recipient" -noout -text 2>/dev/null | head -n 1)" in
+            *Public-Key*) ;;
+            *) echo "::error::$recipient is not a readable public key"; exit 1 ;;
+          esac
           kernel=$(find unixnu/out -path '*/kernel/kernel.macho' | head -n 1)
           report=$(find unixnu/out -path '*/payload/payload.json' | head -n 1)
           [ -n "$kernel" ] && [ -n "$report" ] || { echo "::error::kernel or payload.json missing"; exit 1; }
