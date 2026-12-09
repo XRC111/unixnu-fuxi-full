@@ -297,30 +297,25 @@ jobs:
           [ -n "$trust" ] || { echo "::error::restore trust cache missing"; exit 1; }
           echo "UNIXNU_RESTORE_RAMDISK=$ramdisk" >> "$GITHUB_ENV"
           echo "UNIXNU_RESTORE_TRUST=$trust" >> "$GITHUB_ENV"
-      - name: Restore the GPU inputs
-        # The Mesa source, the meson venv, the pinned bison and the metal2vulkan checkout. Keyed on both pin
-        # files and the Mesa patch set, so a changed commit or a changed patch is a different cache rather
-        # than a stale source tree that the patch step then refuses to apply.
-        uses: actions/cache@v4
+      # The GPU chain takes far longer than this runner keeps a job alive. Hosted macOS runners have been
+      # reclaiming this job at about fifteen minutes, and a cache saved at the end of the job never happens
+      # for a job that was killed. So the chain is cut into four steps that each write their progress out as
+      # soon as they finish, and the next run picks up from the newest one. Read this with the steps below:
+      # it is a resume mechanism, not an optimisation.
+      - name: Restore the GPU progress
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/gpu-cache
-          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}
-      - name: Build the GPU plugin and its trust bundle
+          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}-0
+          restore-keys: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}-
+
+      - name: GPU · inputs
         working-directory: unixnu
-        # build-boot-image.sh builds these inside the assembled tree, where Turnip, the bridge and the
-        # reference inputs live, and the order is the point: build-original-system-trust.py writes the
-        # original-system bundle, the plugin is built against it, and make-owner-trust-bundle.py wraps the
-        # plugin's CDHashes around those unchanged Apple modules. The workflow used to look for the
-        # original-system bundle before anything had built it, and never built the plugin at all.
         run: |
           set -e
-          # cargo lives in the runner's rustup directory; the bridge step below shells out to it.
-          export PATH="$HOME/.cargo/bin:$PATH"
           out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
-          # Absolute: the step changes into the tree, and every path below is resolved from either the
-          # unixnu checkout or the tree, so a relative $tree would silently point at a directory that does
-          # not exist after the cd.
           tree="$(cd "$out/tree" && pwd)"
+          echo "UNIXNU_TREE=$tree" >> "$GITHUB_ENV"
           # The tree's build-original-system-trust.py wants the whole restore image at refer/*.ipsw, which a
           # CI run does not carry (8 GiB). This reads the two components unixnu fetched instead; it finds
           # them by their pinned digests and refuses anything that does not rebuild the same bundle.
@@ -329,31 +324,71 @@ jobs:
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/make-original-system-trust.py" \
             --ipsw-dir "out/ipsw/21H461" \
             --output "$tree/build/original-static-system-trust/original-static-system.bundle"
-          cd "$tree"
-          # Turnip first: build-adreno-metal-plugin.py links libvulkan_freedreno.dylib and stops if it is
-          # absent. The Mesa source, the meson venv and bison all live under .cache/, which the tree is
-          # assembled without, so they are restored from the cache kept outside it - the tree is rebuilt on
-          # every run and a cache inside it would never survive.
-          mkdir -p .cache
-          for name in mesa-work mesa-venv mesa-tools gpu-reference; do
-            mkdir -p "$RUNNER_TEMP/gpu-cache/$name"
-            rm -rf ".cache/$name"
-            ln -s "$RUNNER_TEMP/gpu-cache/$name" ".cache/$name"
-          done
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/gpu-cache-sync.py" restore --tree "$tree" --cache "$RUNNER_TEMP/gpu-cache"
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-turnip-source.py" --tree "$tree"
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-metal-translator.py" --tree "$tree"
-          # Both targets of the same Mesa source. The tablet library is what the plugin links; the host one
-          # is what records the replay - gen-turnip-replay.py drives the host plugin_smoke against the host
-          # copy of the kernel stack and embeds the first submission's command buffers for prefix replay on
-          # the device. build-adreno-metal-plugin.py calls it unconditionally.
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/gpu-cache-sync.py" save --tree "$tree" --cache "$RUNNER_TEMP/gpu-cache"
+
+      - name: Save the GPU inputs
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gpu-cache
+          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}-1
+
+      - name: GPU · Mesa for the tablet
+        working-directory: unixnu
+        run: |
+          set -e
+          cd "$UNIXNU_TREE"
           python3 scripts/build-turnip-darwin.py --target ios
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/gpu-cache-sync.py" save --tree "$UNIXNU_TREE" --cache "$RUNNER_TEMP/gpu-cache"
+
+      - name: Save the tablet Turnip
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gpu-cache
+          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}-2
+
+      - name: GPU · Mesa for the host
+        working-directory: unixnu
+        run: |
+          set -e
+          cd "$UNIXNU_TREE"
+          # The host build is not a convenience: gen-turnip-replay.py, which the plugin build calls
+          # unconditionally, drives the host plugin_smoke against the host copy of the kernel stack and
+          # embeds Turnip's first submission so the tablet can replay prefixes of one command buffer.
           python3 scripts/build-turnip-darwin.py --target host
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/gpu-cache-sync.py" save --tree "$UNIXNU_TREE" --cache "$RUNNER_TEMP/gpu-cache"
+
+      - name: Save the host Turnip
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gpu-cache
+          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}-3
+
+      - name: GPU · plugin and trust bundle
+        working-directory: unixnu
+        run: |
+          set -e
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cd "$UNIXNU_TREE"
           python3 scripts/build-adreno-metal-plugin.py
           python3 scripts/make-owner-trust-bundle.py
-          bundle="$tree/build/adreno-metal-plugin/owner-trust.bundle"
+          bundle="$UNIXNU_TREE/build/adreno-metal-plugin/owner-trust.bundle"
           [ -f "$bundle" ] || { echo "::error::owner trust bundle was not produced"; exit 1; }
-          echo "UNIXNU_TREE=$tree" >> "$GITHUB_ENV"
           echo "UNIXNU_OWNER_TRUST=$bundle" >> "$GITHUB_ENV"
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/gpu-cache-sync.py" save --tree "$UNIXNU_TREE" --cache "$RUNNER_TEMP/gpu-cache"
+
+      - name: Save the plugin
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gpu-cache
+          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}-4
+
       - name: Build the GPU addon
         working-directory: unixnu
         run: |
