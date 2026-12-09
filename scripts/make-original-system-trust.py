@@ -6,8 +6,9 @@ refer/*.ipsw. A CI run does not carry that image - it is 8 GiB and unixnu only f
 needs - so this reads the components instead and produces the same bytes.
 
 The modules are found by their pinned digests rather than by file name, because the name depends on where
-the restore image keeps them and that is not something to hard-code. The System module travels wrapped in
-an IM4P, so a candidate is also unwrapped and its payload hashed.
+the restore image keeps them and that is not something to hard-code. Both travel wrapped in an IM4P - the
+Static one is 59519 bytes on disk and 59496 unwrapped, which is 24 + 2478 * 24 for a version-2 module - so
+each candidate is tried raw and unwrapped, and both digests are reported when neither answers.
 
 The bundle layout is the one the tree's script writes: u32 count, then the offset of each module, then the
 modules. Two unchanged Apple modules in, the identical 7416ca4f... bundle out - which is what
@@ -71,6 +72,14 @@ def complete(module: bytes) -> bool:
     return len(module) == 24 + struct.unpack_from('<I', module, 20)[0] * 24
 
 
+def forms(blob: bytes):
+    """The module candidates a fetched file can hold: itself, and its IM4P payload when it is one."""
+    yield blob
+    payload = im4p_payload(blob)
+    if payload is not None:
+        yield payload
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,14 +98,16 @@ def main() -> int:
         if not path.is_file():
             continue
         blob = path.read_bytes()
-        seen.append(f'{path.name} ({len(blob)} bytes)')
-        if static is None and hashlib.sha256(blob).hexdigest() == STATIC_SHA256:
-            static = blob
-            continue
-        if system is None:
-            payload = im4p_payload(blob)
-            if payload is not None and hashlib.sha256(payload).hexdigest() == SYSTEM_SHA256:
-                system = payload
+        line = [f'{path.name} ({len(blob)} bytes)']
+        for form in forms(blob):
+            digest = hashlib.sha256(form).hexdigest()
+            if len(form) != len(blob):
+                line.append(f'payload {len(form)} bytes {digest}')
+            if static is None and digest == STATIC_SHA256:
+                static = form
+            elif system is None and digest == SYSTEM_SHA256:
+                system = form
+        seen.append(' -> '.join(line))
 
     missing = [name for name, found in (('static', static), ('system', system)) if found is None]
     if missing:
