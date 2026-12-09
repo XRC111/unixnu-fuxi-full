@@ -28,6 +28,23 @@ def run(command, cwd=None):
     return result.stdout
 
 
+def clear(path: Path):
+    """Empty the directory a cache symlink points at, or remove a real one.
+
+    The tree's .cache entries are symlinks into the CI cache. rmtree on the link itself raises, and unlinking
+    it would leave the stale content in the cache - which is exactly what this call is here to discard.
+    """
+    if path.is_symlink():
+        target = path.resolve()
+        if target.is_dir():
+            shutil.rmtree(target)
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
 def head(source):
     if not (source / '.git').exists():
         return None
@@ -43,9 +60,9 @@ def fetch(tree, pin):
         log(f'translator source already at {commit[:12]}')
         return source
 
-    if source.exists():
+    if source.exists() or source.is_symlink():
         log('dropping the cached translator checkout for a different pin')
-        shutil.rmtree(source)
+        clear(source)
     source.parent.mkdir(parents=True, exist_ok=True)
 
     log(f'fetching {commit[:12]} from {pin["repository"]}')
@@ -58,7 +75,7 @@ def fetch(tree, pin):
         run(['git', '-C', source, 'checkout', '-q', '--detach', 'FETCH_HEAD'])
     except SystemExit as shallow:
         log('shallow fetch did not answer; falling back to a full clone')
-        shutil.rmtree(source, ignore_errors=True)
+        clear(source)
         try:
             run(['git', 'clone', '--filter=blob:none', pin['repository'], str(source)])
             run(['git', '-C', source, 'checkout', '-q', '--detach', commit])

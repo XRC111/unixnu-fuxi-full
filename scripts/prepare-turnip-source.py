@@ -42,6 +42,23 @@ def run(command, cwd=None, capture=True):
     return result.stdout
 
 
+def clear(path: Path):
+    """Empty the directory a cache symlink points at, or remove a real one.
+
+    The tree's .cache entries are symlinks into the CI cache. rmtree on the link itself raises, and unlinking
+    it would leave the stale content in the cache - which is exactly what this call is here to discard.
+    """
+    if path.is_symlink():
+        target = path.resolve()
+        if target.is_dir():
+            shutil.rmtree(target)
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
 # --- Mesa source ---------------------------------------------------------------------------------------
 
 def current_commit(source):
@@ -64,9 +81,9 @@ def fetch_source(tree, pins):
 
     # A cached tree can hold a different commit (the pin moved). Drop it rather than trying to move a
     # sparse checkout between revisions: the sparse list itself is part of the pin.
-    if source.exists():
+    if source.exists() or source.is_symlink():
         log('dropping the cached Mesa checkout for a different pin')
-        shutil.rmtree(source)
+        clear(source)
     source.parent.mkdir(parents=True, exist_ok=True)
 
     sparse = mesa['sparse_directories']
@@ -93,8 +110,8 @@ def fetch_source(tree, pins):
             if current_commit(source) == commit:
                 log(f'Mesa source at {commit[:12]}, {len(sparse)} sparse directories')
                 return source
-        if source.exists():
-            shutil.rmtree(source, ignore_errors=True)
+        if source.exists() or source.is_symlink():
+            clear(source)
     raise SystemExit('prepare-turnip-source: could not fetch the pinned Mesa source\n' + '\n'.join(failures))
 
 
@@ -133,11 +150,14 @@ def ensure_venv(tree):
             log('meson venv already present (meson ' + probe.stdout.strip() + ')')
             return
         log('the cached meson venv does not run; rebuilding it')
-    if venv.exists():
-        shutil.rmtree(venv)
+    if venv.exists() or venv.is_symlink():
+        clear(venv)
+    # The real path, not the link: venv refuses to build into a symlink ("Unable to create directory"), and
+    # the interpreter it writes into the scripts' shebang has to be the one the cache actually holds.
+    target = venv.resolve() if venv.is_symlink() else venv
     log('creating the meson venv')
-    run([sys.executable, '-m', 'venv', str(venv)])
-    run([venv / 'bin/pip', 'install', '--disable-pip-version-check', '--no-input', '-q',
+    run([sys.executable, '-m', 'venv', str(target)])
+    run([target / 'bin/pip', 'install', '--disable-pip-version-check', '--no-input', '-q',
          'meson>=1.3', 'mako', 'pyyaml', 'packaging'])
 
 
@@ -159,8 +179,11 @@ def ensure_bison(tree, pins):
     archive = tree / '.cache' / f'bison-{pin["version"]}.tar.xz'
     if not archive.is_file() or archive.stat().st_size != pin['bytes']:
         log('downloading bison ' + pin['version'])
-        with urllib.request.urlopen(pin['url'], timeout=120) as response:
-            archive.write_bytes(response.read())
+        try:
+            with urllib.request.urlopen(pin['url'], timeout=180) as response:
+                archive.write_bytes(response.read())
+        except OSError as error:
+            raise SystemExit(f'prepare-turnip-source: could not download {pin["url"]}: {error}')
     raw = archive.read_bytes()
     if len(raw) != pin['bytes'] or hashlib.sha256(raw).hexdigest() != pin['sha256']:
         archive.unlink()
