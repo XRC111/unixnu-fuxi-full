@@ -107,6 +107,15 @@ jobs:
           for tool in hdiutil newfs_apfs diskutil dd mdir; do
             command -v "$tool" >/dev/null || { echo "::error::missing $tool"; exit 1; }
           done
+      - name: Install the pinned Rust toolchain
+        run: |
+          # build-adreno-metal-bridge.py runs `cargo +1.98.0` and links an aarch64-apple-ios static library,
+          # so both the toolchain and that target have to be installed. rustup is what names them; the
+          # toolchain is pinned because the bridge's Cargo.toml declares rust-version 1.98.
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install 1.98.0 --profile minimal --no-self-update
+          rustup target add aarch64-apple-ios --toolchain 1.98.0
+          cargo --version
       - name: Select the device
         working-directory: unixnu
         run: ./unixnu defconfig fuxi_full_defconfig --device "$GITHUB_WORKSPACE/fuxi"
@@ -286,14 +295,14 @@ jobs:
           [ -n "$trust" ] || { echo "::error::restore trust cache missing"; exit 1; }
           echo "UNIXNU_RESTORE_RAMDISK=$ramdisk" >> "$GITHUB_ENV"
           echo "UNIXNU_RESTORE_TRUST=$trust" >> "$GITHUB_ENV"
-      - name: Restore the Turnip inputs
-        # Mesa source, the meson venv and the pinned bison. Keyed on the pin file and the patch set, so a
-        # changed commit or a changed patch is a different cache rather than a stale source tree that the
-        # patch step then refuses to apply.
+      - name: Restore the GPU inputs
+        # The Mesa source, the meson venv, the pinned bison and the metal2vulkan checkout. Keyed on both pin
+        # files and the Mesa patch set, so a changed commit or a changed patch is a different cache rather
+        # than a stale source tree that the patch step then refuses to apply.
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/turnip-cache
-          key: turnip-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/patches/mesa/*.patch') }}
+          path: ${{ runner.temp }}/gpu-cache
+          key: gpu-${{ runner.os }}-${{ hashFiles('unixnu/scripts/data/adreno-compiler-inputs.json', 'unixnu/scripts/data/gpu-metal-vulkan-inputs.json', 'unixnu/patches/mesa/*.patch') }}
       - name: Build the GPU plugin and its trust bundle
         working-directory: unixnu
         # build-boot-image.sh builds these inside the assembled tree, where Turnip, the bridge and the
@@ -303,6 +312,8 @@ jobs:
         # original-system bundle before anything had built it, and never built the plugin at all.
         run: |
           set -e
+          # cargo lives in the runner's rustup directory; the bridge step below shells out to it.
+          export PATH="$HOME/.cargo/bin:$PATH"
           out=$(./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
           # Absolute: the step changes into the tree, and every path below is resolved from either the
           # unixnu checkout or the tree, so a relative $tree would silently point at a directory that does
@@ -322,12 +333,13 @@ jobs:
           # assembled without, so they are restored from the cache kept outside it - the tree is rebuilt on
           # every run and a cache inside it would never survive.
           mkdir -p .cache
-          for name in mesa-work mesa-venv mesa-tools; do
-            mkdir -p "$RUNNER_TEMP/turnip-cache/$name"
+          for name in mesa-work mesa-venv mesa-tools gpu-reference; do
+            mkdir -p "$RUNNER_TEMP/gpu-cache/$name"
             rm -rf ".cache/$name"
-            ln -s "$RUNNER_TEMP/turnip-cache/$name" ".cache/$name"
+            ln -s "$RUNNER_TEMP/gpu-cache/$name" ".cache/$name"
           done
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-turnip-source.py" --tree "$tree"
+          python3 "$GITHUB_WORKSPACE/fuxi/scripts/prepare-metal-translator.py" --tree "$tree"
           python3 scripts/build-turnip-darwin.py --target ios
           python3 scripts/build-adreno-metal-plugin.py
           python3 scripts/make-owner-trust-bundle.py

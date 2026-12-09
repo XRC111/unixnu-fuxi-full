@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Put the pinned metal2vulkan source where build-adreno-metal-bridge.py reads it.
+
+The bridge is a Rust static library linking the translator at .cache/gpu-reference/metal2vulkan, and that
+checkout is workstation state like the Mesa one: a clean clone of this repository has no .cache at all.
+Unlike Mesa, nothing is patched here - build-adreno-metal-bridge.py applies the recorded patches itself and
+checks the tree against each prefix of the patch sequence, so a source tree that already carries them would
+be rejected. This only fetches the pinned revision and confirms it is the one the pins describe.
+"""
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def log(message):
+    print('prepare-metal-translator: ' + message, flush=True)
+
+
+def run(command, cwd=None):
+    result = subprocess.run([str(c) for c in command], cwd=cwd, capture_output=True, text=True)
+    if result.returncode:
+        raise SystemExit('prepare-metal-translator: ' + ' '.join(str(c) for c in command) +
+                         f' failed ({result.returncode})\n' + (result.stderr or result.stdout)[-1500:])
+    return result.stdout
+
+
+def head(source):
+    if not (source / '.git').exists():
+        return None
+    result = subprocess.run(['git', '-C', str(source), 'rev-parse', 'HEAD'],
+                            capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def fetch(tree, pin):
+    source = tree / '.cache/gpu-reference/metal2vulkan'
+    commit = pin['commit']
+    if head(source) == commit:
+        log(f'translator source already at {commit[:12]}')
+        return source
+
+    if source.exists():
+        log('dropping the cached translator checkout for a different pin')
+        shutil.rmtree(source)
+    source.parent.mkdir(parents=True, exist_ok=True)
+
+    log(f'fetching {commit[:12]} from {pin["repository"]}')
+    # git init + fetch --depth 1 <sha>: a shallow clone of the branch would take its tip, and the pin is a
+    # specific commit on it. GitHub answers a reachable sha; the full clone below is the fallback.
+    try:
+        run(['git', 'init', '-q', str(source)])
+        run(['git', '-C', source, 'remote', 'add', 'origin', pin['repository']])
+        run(['git', '-C', source, 'fetch', '--depth', '1', 'origin', commit])
+        run(['git', '-C', source, 'checkout', '-q', '--detach', 'FETCH_HEAD'])
+    except SystemExit as shallow:
+        log('shallow fetch did not answer; falling back to a full clone')
+        shutil.rmtree(source, ignore_errors=True)
+        try:
+            run(['git', 'clone', '--filter=blob:none', pin['repository'], str(source)])
+            run(['git', '-C', source, 'checkout', '-q', '--detach', commit])
+        except SystemExit:
+            raise shallow
+    if head(source) != commit:
+        raise SystemExit(f'prepare-metal-translator: the checkout is at {head(source)}, not {commit}')
+    log(f'translator source at {commit[:12]}')
+    return source
+
+
+def verify_files(source, pin):
+    """The pins record the digest of a few files: a proxy for "this is the tree the patches were written
+    against", which costs one fetch rather than the whole history."""
+    for name, want in pin.get('files', {}).items():
+        path = source / name
+        if not path.is_file():
+            raise SystemExit(f'prepare-metal-translator: {name} is missing from the translator source')
+        got = hashlib.sha256(path.read_bytes()).hexdigest()
+        if got != want:
+            raise SystemExit(f'prepare-metal-translator: {name} hashes to {got}, not the pinned {want}')
+    log(f'translator source matches {len(pin.get("files", {}))} pinned file digests')
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--tree', type=Path, required=True,
+                        help='the assembled unixnu tree, which holds scripts/data')
+    args = parser.parse_args()
+
+    tree = args.tree.resolve()
+    pin_path = tree / 'scripts/data/gpu-metal-vulkan-inputs.json'
+    if not pin_path.is_file():
+        raise SystemExit(f'prepare-metal-translator: {pin_path} is missing; --tree is not an assembled tree')
+    pin = json.loads(pin_path.read_text())['translator']
+
+    source = fetch(tree, pin)
+    verify_files(source, pin)
+    log('translator input ready')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -73,6 +73,9 @@ Beyond the arguments the board generates, these are the fuxi-specific switches a
 | `scripts/audit-amfi-pmgr-contract.py` | audit the unchanged AMFI → PMGR boundary against the prelinked candidate |
 | `scripts/audit-mobile-graphics-legacy.py` | audit the original `IOMobileGraphicsFamily` layout against the prelinked candidate |
 | `scripts/read-sheng-log.py` | decode the UFS log window pulled from userdata |
+| `scripts/make-original-system-trust.py` | assemble the original static/System trust bundle from the fetched IPSW components |
+| `scripts/prepare-turnip-source.py` | fetch the pinned Mesa source, apply `patches/mesa/`, build the meson venv and bison |
+| `ci/decrypt-boot-image.sh` | decrypt a CI artifact with the recipient private key |
 
 ## The prelinked candidate
 

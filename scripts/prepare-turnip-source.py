@@ -174,7 +174,9 @@ def ensure_bison(tree, pins):
         bundle.extractall(work)
     root = next(work.glob('bison-*'))
     log('building bison ' + pin['version'])
-    run(['./configure', '--prefix', str(tools)], cwd=root)
+    # --disable-nls: bison's translations need gettext, which a stock macOS does not ship, and nothing here
+    # reads its messages.
+    run(['./configure', '--prefix', str(tools), '--disable-nls'], cwd=root)
     run(['make', '-j4'], cwd=root)
     run(['make', 'install'], cwd=root)
     shutil.rmtree(work, ignore_errors=True)
