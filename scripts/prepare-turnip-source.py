@@ -87,6 +87,11 @@ def fetch_source(tree, pins):
     source.parent.mkdir(parents=True, exist_ok=True)
 
     sparse = mesa['sparse_directories']
+    # The recorded list is directories only, and five of the patches rewrite files at the repository root.
+    # Two of those are needed even without a patch: meson.build is the entry point and VERSION is what it
+    # reads for the project version. Without them `git apply` answers "meson.build: No such file or
+    # directory" before any of the real work starts.
+    root_files = ['/meson.build', '/meson.options', '/meson_options.txt', '/VERSION']
     # Two hosts, tried in order: the primary is what the pin names, the mirror is what usually answers
     # faster from a CI runner. --filter=blob:none keeps the history out of the download and --sparse keeps
     # the working tree to the directories the build reads.
@@ -98,7 +103,8 @@ def fetch_source(tree, pins):
         for command in (
             ['git', 'clone', '--filter=blob:none', '--no-checkout', url, str(source)],
             ['git', '-C', source, 'sparse-checkout', 'init', '--no-cone'],
-            ['git', '-C', source, 'sparse-checkout', 'set', '--no-cone'] + ['/' + d.strip('/') + '/' for d in sparse],
+            ['git', '-C', source, 'sparse-checkout', 'set', '--no-cone'] +
+            ['/' + d.strip('/') + '/' for d in sparse] + root_files,
             ['git', '-C', source, 'checkout', '--detach', commit],
         ):
             try:
