@@ -32,9 +32,9 @@ def log(message):
     print('prepare-turnip-source: ' + message, flush=True)
 
 
-def run(command, cwd=None, capture=True):
+def run(command, cwd=None, capture=True, env=None):
     result = subprocess.run([str(c) for c in command], cwd=cwd, text=True,
-                            capture_output=capture)
+                            capture_output=capture, env=env)
     if result.returncode:
         detail = (result.stderr or result.stdout or '').strip()[-1500:]
         raise SystemExit('prepare-turnip-source: ' + ' '.join(str(c) for c in command) +
@@ -87,11 +87,14 @@ def fetch_source(tree, pins):
     source.parent.mkdir(parents=True, exist_ok=True)
 
     sparse = mesa['sparse_directories']
-    # The recorded list is directories only, and five of the patches rewrite files at the repository root.
-    # Two of those are needed even without a patch: meson.build is the entry point and VERSION is what it
-    # reads for the project version. Without them `git apply` answers "meson.build: No such file or
-    # directory" before any of the real work starts.
-    root_files = ['/meson.build', '/meson.options', '/meson_options.txt', '/VERSION']
+    # The recorded list is directories only, and the patches rewrite files outside them: meson.build and
+    # meson.options at the root, and - because a directory pattern brings its own contents but not its
+    # parents - src/meson.build, which is what enters the tree in the first place. VERSION is read by the
+    # root meson.build for the project version. The `**/meson.build` glob covers every level at once, 342
+    # files and a couple of megabytes, which is cheaper than discovering the next missing one at configure
+    # time. Without the root pair `git apply` answers "meson.build: No such file or directory" before any
+    # of the real work starts.
+    root_files = ['/**/meson.build', '/meson.options', '/meson_options.txt', '/VERSION']
     # Two hosts, tried in order: the primary is what the pin names, the mirror is what usually answers
     # faster from a CI runner. --filter=blob:none keeps the history out of the download and --sparse keeps
     # the working tree to the directories the build reads.
@@ -121,26 +124,52 @@ def fetch_source(tree, pins):
     raise SystemExit('prepare-turnip-source: could not fetch the pinned Mesa source\n' + '\n'.join(failures))
 
 
+def tree_of(source, patches=(), worktree=False):
+    """The git tree of HEAD, of HEAD with patches applied, or of what is on disk.
+
+    A scratch index, so the checkout's own index is never touched. git apply --reverse --check was the
+    wrong test here: the recorded patches stack, so only the topmost one reverses cleanly against the
+    result and the other ten report a conflict on a tree that is in fact exactly right.
+    """
+    index = source.parent / ('mesa-scratch-index-' + str(os.getpid()))
+    env = dict(os.environ, GIT_INDEX_FILE=str(index))
+    try:
+        run(['git', '-C', source, 'read-tree', 'HEAD'], env=env)
+        if worktree:
+            # skip-worktree marks the files the sparse checkout left out, so this records the files that
+            # are actually there rather than turning every un-checked-out path into a deletion.
+            run(['git', '-C', source, 'add', '-A'], env=env)
+        else:
+            for patch in patches:
+                run(['git', '-C', source, 'apply', '--cached', str(patch)], env=env)
+        return run(['git', '-C', source, 'write-tree'], env=env).strip()
+    finally:
+        index.unlink(missing_ok=True)
+
+
 def apply_patches(tree, source, pins):
-    result = subprocess.run(['git', '-C', source, 'diff', 'HEAD', '--name-only'],
-                            capture_output=True, text=True)
-    changed = set(result.stdout.split())
-    applied = 0
-    for patch in pins['patches']:
-        path = tree / patch
+    paths = [tree / patch for patch in pins['patches']]
+    for path in paths:
         if not path.is_file():
             raise SystemExit(f'prepare-turnip-source: {path} is missing; the tree did not carry patches/mesa')
-        # Already in: the reverse apply validates cleanly. This is what makes a cached checkout reusable
-        # without replaying patches onto already-patched files.
-        if subprocess.run(['git', '-C', source, 'apply', '--reverse', '--check', str(path)],
-                          capture_output=True).returncode == 0:
-            continue
+    head = tree_of(source)
+    patched = tree_of(source, paths)
+    current = tree_of(source, worktree=True)
+
+    if current == patched:
+        log(f'Mesa patches: all {len(paths)} already applied')
+        return
+    if current != head:
+        # Somewhere between: a killed run, or a patch that half-applied once. Going back to the pinned
+        # revision is cheaper to reason about than resuming from an unknown point.
+        log('Mesa source is in an intermediate state; resetting to the pinned revision')
+        run(['git', '-C', source, 'checkout', '--', '.'])
+        run(['git', '-C', source, 'clean', '-qfd'])
+    for path in paths:
         run(['git', '-C', source, 'apply', '--whitespace=nowarn', str(path)])
-        applied += 1
-    touched = subprocess.run(['git', '-C', source, 'diff', 'HEAD', '--name-only'],
-                             capture_output=True, text=True).stdout.split()
-    log(f'Mesa patches: {len(pins["patches"])} recorded, {applied} just applied, '
-        f'{len(set(touched) | changed)} files changed')
+    if tree_of(source, worktree=True) != patched:
+        raise SystemExit('prepare-turnip-source: the patched tree is not the recorded one')
+    log(f'Mesa patches: {len(paths)} applied, tree {patched[:12]}')
 
 
 # --- Tools ---------------------------------------------------------------------------------------------
