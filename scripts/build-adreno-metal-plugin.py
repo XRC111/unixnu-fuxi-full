@@ -70,6 +70,11 @@ subprocess.run(['python3', ROOT / 'scripts/gen-turnip-smoke-shaders.py'], check=
 if args.no_replay:
     (ROOT / 'build/turnip-smoke/TurnipReplay.h').unlink(missing_ok=True)
 else:
+    # The recording drives the host plugin_smoke, and the two checks that run behind it - the QuartzCore shader
+    # cache and the priming cache - link build/adreno-metal-bridge/host/libadreno_metal_bridge.a and refuse to
+    # build it themselves, because a checker that builds its own input qualifies nothing. The link below
+    # cross-builds only the requested target, so the host copy has to be made first.
+    subprocess.run(['python3', ROOT / 'scripts/build-adreno-metal-bridge.py', '--target', 'host'], check=True)
     subprocess.run(['python3', ROOT / 'scripts/gen-turnip-replay.py'], check=True)
 BRIDGE_TARGET = args.target
 subprocess.run(['python3', ROOT / 'scripts/build-adreno-metal-bridge.py', '--target', BRIDGE_TARGET], check=True)

@@ -297,6 +297,36 @@ jobs:
           [ -n "$trust" ] || { echo "::error::restore trust cache missing"; exit 1; }
           echo "UNIXNU_RESTORE_RAMDISK=$ramdisk" >> "$GITHUB_ENV"
           echo "UNIXNU_RESTORE_TRUST=$trust" >> "$GITHUB_ENV"
+      - name: Restore the QuartzCore library
+        id: quartzcore-cache
+        uses: actions/cache/restore@v4
+        with:
+          # The host checks of the GPU chain drive the real QuartzCore shader cache over the unchanged library
+          # and stop without it. It comes out of the OS disk image this run has already fetched, which is the
+          # mount a workstation has made by hand; nothing else in the workflow provides it, and the GPU cache
+          # cannot, since it only carries what an earlier run of the same chain produced.
+          #
+          # Keyed on the pin and never on the run: the file cannot change unless the target build does, so the
+          # entry is written once and restored from then on, and a re-download of the 5 GiB image does not
+          # turn into a second mount of it.
+          path: fuxi/.cache/firmware/target-volumes
+          key: quartzcore-metallib-606f913a-v1
+          enableCrossOsArchive: true
+      - name: Fetch the QuartzCore library
+        if: steps.quartzcore-cache.outputs.cache-hit != 'true'
+        run: |
+          # The pin, not the file name, decides: the script mounts each fetched component in turn and keeps
+          # the copy whose sha256 is the one the checks compare against.
+          python3 fuxi/scripts/fetch-quartzcore-metallib.py \
+            --ipsw-dir "$GITHUB_WORKSPACE/unixnu/out/ipsw/21H461" \
+            --output "$GITHUB_WORKSPACE/fuxi/.cache/firmware/target-volumes/os-mount/System/Library/Frameworks/QuartzCore.framework/default.metallib"
+      - name: Save the QuartzCore library
+        if: steps.quartzcore-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: fuxi/.cache/firmware/target-volumes
+          key: quartzcore-metallib-606f913a-v1
+          enableCrossOsArchive: true
       # The GPU chain takes far longer than this runner keeps a job alive. Hosted macOS runners have been
       # reclaiming this job at about fifteen minutes, and a cache saved at the end of the job never happens
       # for a job that was killed. So the chain is cut into four steps that each write their progress out as

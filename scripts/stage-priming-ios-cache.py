@@ -48,7 +48,7 @@ for name, digest in qualified['sources_sha256'].items():
     require(sha(ROOT / name) == digest, 'Exact qualified compiler instrument source: ' + name)
 for name, digest in qualified['runtime_patches_sha256'].items():
     require(sha(ROOT / 'drivers/NativeMetal/bridge/patches' / name) == digest, 'Exact qualified runtime patch')
-require(sha(ROOT / 'build/native-metal-bridge/ios/libnative_metal_bridge.a') == qualified['ios_cross_link']['bridge_sha256'], 'Exact cross-linked iOS bridge')
+require(sha(ROOT / 'build/adreno-metal-bridge/ios/libadreno_metal_bridge.a') == qualified['ios_cross_link']['bridge_sha256'], 'Exact cross-linked iOS bridge')
 OUT.mkdir(parents=True)
 for name, info in qualified['ios_cross_link']['outputs'].items():
     source = ROOT / 'build/priming-cache/ios' / name
