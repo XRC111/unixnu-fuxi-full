@@ -35,34 +35,63 @@ else:
         # The committed tarball (HEAD), not the working tree, which carries the recorded patches after a build.
         if hashlib.sha256(subprocess.check_output(['git', '-C', str(SOURCE), 'show', 'HEAD:' + rel])).hexdigest() != digest:
             raise SystemExit(f'Translator tarball file {rel} differs from the pin')
-PATCHES = [ROOT / 'drivers/AdrenoMetal/bridge/patches' / name for name in [
-    # Each stacks on the source the ones before it leave.
-    '0002-resource-wait-storage-dependencies.patch', '0004-fold-constant-global-field-loads.patch',
+def recorded(name):
+    """The patch the pinned driver records under `name`, or a diagnosis instead of a bare git failure.
+
+    The series below is the one drivers/AdrenoMetal ships at the revision UniXNU pins (a0f0287). A patch this
+    file names and the driver does not ship means the two have drifted apart - the driver pin moved back, or
+    this list was written against a later driver - and the build must say so rather than fail inside `git apply`
+    with 'can't open patch' and a traceback three frames deep."""
+    patch = ROOT / 'drivers/AdrenoMetal/bridge/patches' / name
+    if not patch.is_file():
+        raise SystemExit(f'Bridge patch {name} is not in the pinned driver (drivers/AdrenoMetal/bridge/patches); '
+                         'the recorded series and the driver revision have drifted apart')
+    return patch
+
+
+# The pinned driver's own recorded series, in order: each stacks on the source the ones before it leave. This is
+# the list the driver was qualified with, and the one the pinned translator (624bab39) compiles against.
+#
+# A later driver consolidates most of it differently - 0032 (a cache hit that stops refreshing access times once
+# the platform refuses it), 0040 (the board's runtime: priming, in-place host-page textures, the room thread,
+# memory census, the stage trace, YCbCr planes) and 0041 (compiles on the asking thread). Those are not usable
+# at this pin: they only ship with a later AdrenoMetal, 0040 is written against translator development
+# 555b13d5 while this pin is 624bab39, and 0032 reads the refused-touch answer 0040 gives `touch` (here it
+# returns `()`), so it would apply and then not compile. Taking them means re-pinning the driver and the
+# translator together; until then the qualified series is what this tree builds.
+PATCHES = [recorded(name) for name in [
+    '0001-optional-constant-output-members.patch', '0002-resource-wait-storage-dependencies.patch',
+    # The priming cache of device entry points, and the system shader cache layer over it.
+    '0003-cache-device-entry-point-priming.patch', '0004-fold-constant-global-field-loads.patch',
     # A draw whose pipeline the driver refused binds nothing (int-170: tu_CmdBindPipeline in the render server).
     '0005-skip-draws-without-a-pipeline.patch',
-    # A cache directory a sandboxed process may not write, and a patch function with no control points.
-    '0007-optional-shader-cache-directory.patch', '0009-patch-with-no-control-points.patch',
-    # A two-plane surface's shadow starts as its memory lies.
-    '0011-two-plane-shadow-as-memory-lies.patch',
+    # A batch's barrier globals on the stack, and the neutral resources' maps by the runtime's key hash.
+    '0006-batch-barriers-and-key-hash-neutral-maps.patch',
+    # From the DroidVM board's translator patches: a cache directory a sandboxed process may not write, llvm.bitreverse, a patch
+    # function with no control points, and Core Image kernel libraries (file_type 1) loaded as Metal loads them.
+    '0007-optional-shader-cache-directory.patch', '0008-llvm-bitreverse.patch', '0009-patch-with-no-control-points.patch',
+    '0010-core-image-kernel-libraries.patch',
+    # A two-plane surface's shadow starts as its memory lies; the Astronomy wallpaper's extended-range sRGB blends take the rounded
+    # model; pooled blocks start at 4 MiB and grow (the render server alone held 1 GiB of wired memory).
+    '0011-two-plane-shadow-as-memory-lies.patch', '0012-srgb-extended-range-blend-rounded-model.patch',
+    '0013-growing-memory-blocks.patch',
+    # HostPageTexturePolicy::InPlaceWrites: textures over surfaces and padded buffers are images over their bytes, rendered and written
+    # too, where their tile stores stay within their rows, instead of shadows copied in and out every pass.
+    '0014-in-place-written-textures.patch', '0015-in-place-written-host-page-textures.patch',
     # Device::refuse_rebinds: no call logs or per-command holds of no-copy buffers, which only a rebind or a detach reads.
     '0016-refuse-rebinds.patch',
-    # A heap texture's own-device answer rounded up to a multiple of its alignment, as Metal's answers are.
+    # A heap texture's own-device answer rounded up to a multiple of its alignment, as Metal's answers are: a heap sized as the sum of
+    # its textures' answers then holds them (iconservicesagent's Core Image heaps ran out: OutOfMemory(Heap)).
     '0017-heap-texture-size-a-multiple-of-its-alignment.patch',
-    # The completion and compile threads' quality-of-service classes on iOS too.
-    '0023-quality-of-service-on-ios.patch',
-    # A cache hit stops refreshing access times after the platform refuses it once.
-    '0032-shader-cache-touch-refused-once.patch',
-    # The rest of the board's runtime over this pin, in one patch: the priming cache of device entry points and the system shader cache
-    # layer; a batch's barrier globals on the stack; pooled blocks that start at 4 MiB and grow, which the runtime's blocks made ahead
-    # follow, and every dedicated block kept within the heap's budget; HostPageTexturePolicy::InPlaceWrites (textures over surfaces and
-    # padded buffers rendered and written in place where their tile stores stay within their rows); the room thread, which runs the
-    # runtime's keep_room and frees kept empty blocks and parked objects by time; memory census bytes, kinds by size and allocation
-    # sites; the stage trace with its diagnostics switch and latency stages; specialized links, shared constants and allocation sizes;
-    # YCbCr surface textures over their planes alone.
-    '0040-unixnu-runtime-on-development-555b13d5.patch',
-    # A driver that compiles inside the call: pipeline makings stay on the asking thread (METAL2VULKAN_COMPILE_ON_ASKING_THREAD=1)
-    # instead of a thread started for each, which a thread without a quality-of-service class waited for.
-    '0041-compile-on-the-asking-thread.patch']]
+    # The runtime's live device memory in bytes by kind, and the call stacks that allocated 4 MiB or more of it.
+    '0018-memory-census-bytes.patch', '0019-allocation-sites.patch',
+    # A written texture over host pages stays in place at any size, and a dedicated block of images whose image went stays spare for the
+    # next one of its pool.
+    '0020-written-host-page-textures-in-place-at-any-size.patch', '0021-spare-image-blocks-and-room-keeper.patch',
+    # The stage trace with its diagnostics switch and latency stages.
+    '0022-command-buffer-stage-trace.patch',
+    # The completion and compile threads' quality-of-service classes on iOS too, and the submit steps after them.
+    '0023-quality-of-service-on-ios.patch', '0024-diagnostics-switch-and-submit-steps.patch']]
 
 
 def git_tree(*steps):
