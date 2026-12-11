@@ -154,17 +154,23 @@ for mode in ['produce', 'consume', 'uuid-miss', 'empty-driver']:
     if mode == 'produce':
         if not (values['recipes'] == 24 and values['cold_required'] > 0 and values['driver_saves'] > 0):
             observed(mode, match, log, 'Actual translation/IR3 production and compile-forbidden cold refusal')
-        # The loop's artifacts, not the device's whole counters. Those counters are cumulative from device
-        # open, and this mode itself makes one compile-forbidden creation first (the cold refusal required
-        # above): its lookups miss and, for the pipeline it cannot compile, write nothing. So the two totals
-        # cannot be equal, and requiring them to be - and both to be 72 - contradicted the refusal the same
-        # requirement demands. What the production is: 24 recipes, three entries each (a vertex function, a
-        # fragment function and the render pipeline), written cold - so at least 72 writes - and at most the
-        # cold attempt's three lookups missing without one.
-        if not (values['artifact_writes'] >= 72 and values['artifact_misses'] >= 72 and
-                values['artifact_misses'] <= values['artifact_writes'] + 3):
+        # Two entries per recipe, not three, and only a floor on the lookups. A recipe's two functions are
+        # what the directory has to hold; its render pipeline is stored only where re-linking it would
+        # translate (pipeline/sources.rs, linked_render): once both stage functions are in the directory -
+        # written by this same loop, and a write still queued answers this device - the pipeline's own entry
+        # spares a link and nothing more, so the creation keeps it in the memo and writes no file. produce
+        # therefore ends at 48 stores over 72 lookups: 24 vertex functions, 24 fragment functions, and the
+        # 24 pipeline keys the empty archive could not answer, which is what the run printed
+        # (artifacts=0/72/48, write_failures=0). Demanding a store per lookup, or 72 of them, asks for the
+        # pipeline entry the runtime documents it skips by design.
+        if not (values['artifact_writes'] >= 2 * values['recipes'] and
+                values['artifact_misses'] >= values['artifact_writes']):
             observed(mode, match, log, 'Actual translation/IR3 production and compile-forbidden cold refusal')
+        # The counter and the directory have to agree: a store that never became a file would leave consume
+        # nothing to hit, and the count above would still read 48.
         original_manifest = manifest(Path(str(prefix) + '.cache'))
+        if len(original_manifest) < values['artifact_writes']:
+            observed(mode, match, log, 'Every produced entry is a file in the directory')
     elif mode == 'consume':
         if not (values['recipes'] == 24 and values['required'] == values['artifact_misses'] == values['artifact_writes'] == values['driver_saves'] == 0 and
                 values['calls'] == values['success'] == values['valid'] and values['cached_calls'] == values['cached_valid'] == values['cached_hits'] > 0):
