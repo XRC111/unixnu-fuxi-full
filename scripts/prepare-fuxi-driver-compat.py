@@ -27,3 +27,16 @@ elif check('--check'):
     subprocess.run(['git','-C',driver,'apply',str(patch)],check=True)
 else:
     raise SystemExit('GPU source context differs; refusing partial patch application')
+# The pinned fixture defines the allocator the driver's constructor uses but not the IOFree its destructor
+# does, so the host simulation cannot compile NativeAdrenoSubmit.cpp: "use of undeclared identifier
+# 'IOFree'". Only the host build compiles that pair - the kernel build uses the real IOKit - so only the
+# host fixture needs the missing definition.
+hostsim=root/'patches/drivers/adreno740-hostsim-iofree.patch'
+def check_hostsim(*args):
+    return subprocess.run(['git','-C',driver,'apply',*args,str(hostsim)],capture_output=True).returncode==0
+if check_hostsim('--reverse','--check'):
+    print('host simulation IOFree already present')
+elif check_hostsim('--check'):
+    subprocess.run(['git','-C',driver,'apply',str(hostsim)],check=True)
+else:
+    raise SystemExit('host simulation fixture context differs; refusing partial patch application')

@@ -1,0 +1,12 @@
+--- a/tests/XnuMemoryFixture.h
++++ b/tests/XnuMemoryFixture.h
+@@ -22,7 +22,9 @@
+ /* The kernel's physical range (phystokv's), wide enough for every fixture address. */
+ extern "C" {inline uint64_t gPhysBase=0,gPhysSize=UINT64_C(1)<<36;}
+ inline void *IOMallocZero(size_t bytes) {return std::calloc(1,bytes);}
++/* NativeAdrenoSubmit.cpp frees both fence rings through IOFree; the pinned fixture only has the allocator. */
++inline void IOFree(void *p,size_t) {std::free(p);}
+ inline void *kernel_task=reinterpret_cast<void *>(1);
+ using task_t=void *;
+ /* ScatterUnlessContiguous: what the tablet does, one physical page per span unless the caller asked for contiguous memory. */
+ enum SegmentMode {Contiguous,Scattered,ZeroPhysical,UnalignedPhysical,ShortSegment,HighPhysical,Paired,ScatterUnlessContiguous};
