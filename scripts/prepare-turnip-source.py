@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -124,52 +125,75 @@ def fetch_source(tree, pins):
     raise SystemExit('prepare-turnip-source: could not fetch the pinned Mesa source\n' + '\n'.join(failures))
 
 
-def tree_of(source, patches=(), worktree=False):
-    """The git tree of HEAD, of HEAD with patches applied, or of what is on disk.
+def patch_paths(patches):
+    """Every file the recorded patches touch, in the b/ spelling the patches carry."""
+    paths = set()
+    for patch in patches:
+        paths.update(re.findall(r'^diff --git a/(\S+) b/\1$', patch.read_text(), re.M))
+    return sorted(paths)
 
-    A scratch index, so the checkout's own index is never touched. git apply --reverse --check was the
-    wrong test here: the recorded patches stack, so only the topmost one reverses cleanly against the
-    result and the other ten report a conflict on a tree that is in fact exactly right.
+
+def blob_at(source, spec, env=None):
+    """sha256 of a blob as git has it: "HEAD:path", or ":path" for the index GIT_INDEX_FILE names."""
+    result = subprocess.run(['git', '-C', str(source), 'show', spec], capture_output=True, env=env)
+    return hashlib.sha256(result.stdout).hexdigest() if result.returncode == 0 else None
+
+
+def files_on_disk(source, paths):
+    return {path: (hashlib.sha256((source / path).read_bytes()).hexdigest()
+                   if (source / path).is_file() else None)
+            for path in paths}
+
+
+def patched_state(source, patches):
+    """What each touched file should hold with the patches in, read out of a scratch index.
+
+    An index, not a tree. The sparse checkout marks every un-checked-out file skip-worktree, and
+    `read-tree` into a scratch index drops those marks - so `git add -A` there records everything outside
+    the sparse list as a deletion, which turns an exactly-right checkout into a mismatch that depends on the
+    git version. Comparing the files the patches touch has no such dependency.
     """
     index = source.parent / ('mesa-scratch-index-' + str(os.getpid()))
     env = dict(os.environ, GIT_INDEX_FILE=str(index))
     try:
         run(['git', '-C', source, 'read-tree', 'HEAD'], env=env)
-        if worktree:
-            # skip-worktree marks the files the sparse checkout left out, so this records the files that
-            # are actually there rather than turning every un-checked-out path into a deletion.
-            run(['git', '-C', source, 'add', '-A'], env=env)
-        else:
-            for patch in patches:
-                run(['git', '-C', source, 'apply', '--cached', str(patch)], env=env)
-        return run(['git', '-C', source, 'write-tree'], env=env).strip()
+        for patch in patches:
+            run(['git', '-C', source, 'apply', '--cached', str(patch)], env=env)
+        return {path: blob_at(source, ':' + path, env) for path in patch_paths(patches)}
     finally:
         index.unlink(missing_ok=True)
 
 
+def pinned_state(source, patches):
+    return {path: blob_at(source, 'HEAD:' + path) for path in patch_paths(patches)}
+
+
 def apply_patches(tree, source, pins):
-    paths = [tree / patch for patch in pins['patches']]
-    for path in paths:
+    patches = [tree / patch for patch in pins['patches']]
+    for path in patches:
         if not path.is_file():
             raise SystemExit(f'prepare-turnip-source: {path} is missing; the tree did not carry patches/mesa')
-    head = tree_of(source)
-    patched = tree_of(source, paths)
-    current = tree_of(source, worktree=True)
 
-    if current == patched:
-        log(f'Mesa patches: all {len(paths)} already applied')
+    expected = patched_state(source, patches)
+    current = files_on_disk(source, list(expected))
+    if current == expected:
+        log(f'Mesa patches: all {len(patches)} already applied')
         return
-    if current != head:
+    if current != pinned_state(source, patches):
         # Somewhere between: a killed run, or a patch that half-applied once. Going back to the pinned
         # revision is cheaper to reason about than resuming from an unknown point.
         log('Mesa source is in an intermediate state; resetting to the pinned revision')
         run(['git', '-C', source, 'checkout', '--', '.'])
         run(['git', '-C', source, 'clean', '-qfd'])
-    for path in paths:
+    for path in patches:
         run(['git', '-C', source, 'apply', '--whitespace=nowarn', str(path)])
-    if tree_of(source, worktree=True) != patched:
-        raise SystemExit('prepare-turnip-source: the patched tree is not the recorded one')
-    log(f'Mesa patches: {len(paths)} applied, tree {patched[:12]}')
+
+    final = files_on_disk(source, list(expected))
+    if final != expected:
+        changed = [path for path in expected if final[path] != expected[path]]
+        raise SystemExit('prepare-turnip-source: the patched files are not the recorded ones: ' +
+                         ', '.join(changed[:10]))
+    log(f'Mesa patches: {len(patches)} applied, {len(expected)} files')
 
 
 # --- Tools ---------------------------------------------------------------------------------------------
