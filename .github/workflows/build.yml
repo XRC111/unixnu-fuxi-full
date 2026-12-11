@@ -513,6 +513,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           find unixnu/out -path '*/logs/*.log' -size -20M -exec cp {} "$RUNNER_TEMP/logs/" \; 2>/dev/null || true
+          # The host GPU checks keep their evidence in build/turnip-darwin-host (plugin_watchdog.log is the stalled
+          # plugin run): not under a logs/ directory, so the glob above missed it and a failure there arrived with
+          # nothing to read.
+          find unixnu/out -path '*/build/turnip-darwin-host/*.log' -size -20M -exec cp {} "$RUNNER_TEMP/logs/" \; 2>/dev/null || true
           cp "$RUNNER_TEMP/payload-list.txt" "$RUNNER_TEMP/logs/" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()

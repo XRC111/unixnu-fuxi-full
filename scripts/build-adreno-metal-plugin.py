@@ -75,7 +75,21 @@ else:
     # build it themselves, because a checker that builds its own input qualifies nothing. The link below
     # cross-builds only the requested target, so the host copy has to be made first.
     subprocess.run(['python3', ROOT / 'scripts/build-adreno-metal-bridge.py', '--target', 'host'], check=True)
-    subprocess.run(['python3', ROOT / 'scripts/gen-turnip-replay.py'], check=True)
+    # The host check keeps the evidence it fails on in build/turnip-darwin-host (*.log: plugin_watchdog.log is the
+    # stalled run, plugin_smoke.log the plain one), but its own message only names the file and the run stops here.
+    # Print what it wrote before re-raising, so a failing step shows the sample it did or did not take instead of
+    # one line that says to go and look.
+    try:
+        subprocess.run(['python3', ROOT / 'scripts/gen-turnip-replay.py'], check=True)
+    except subprocess.CalledProcessError:
+        for name in ('plugin_watchdog.log', 'plugin_smoke.log'):
+            log = ROOT / 'build/turnip-darwin-host' / name
+            if not log.is_file():
+                print('host check: %s was not written' % name)
+                continue
+            text = log.read_text(errors='replace')
+            print('host check: %s (%d bytes), last 4000 characters:\n%s' % (name, len(text), text[-4000:]))
+        raise
 BRIDGE_TARGET = args.target
 subprocess.run(['python3', ROOT / 'scripts/build-adreno-metal-bridge.py', '--target', BRIDGE_TARGET], check=True)
 BRIDGE = ROOT / 'build/adreno-metal-bridge' / BRIDGE_TARGET / 'libadreno_metal_bridge.a'

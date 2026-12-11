@@ -87,3 +87,21 @@ elif check_client_va('--check'):
     subprocess.run(['git','-C',driver,'apply',str(client_va)],check=True)
 else:
     raise SystemExit('host simulation client VA context differs; refusing partial patch application')
+# The host smoke then runs, and check-turnip-darwin-host.py's watchdog check fails: it drives the same plugin_smoke
+# with HOSTSIM_STALL=17 and requires exactly one sample naming marker 6004, but the plugin's watchdog samples on its
+# 150th 100 ms iteration (NativeTurnipSmoke.h runWatched: checkpoints 15/45/90 s counted in 100 ms ticks, not in wall
+# time). On a shared runner each tick overshoots - 150 x 118 ms is 17.7 s - so a 17 s stall of the first BoAlloc ends
+# before the sample lands, the run finishes at "watchdog samples: 0", and the step dies with "The plugin watchdog did
+# not sample the stalled worker as expected" and an empty watchdog log. The fixture is the only side that can widen the
+# window (the check and the plugin are read-only pins), so the shim holds the worker across that checkpoint for twice
+# the requested span - still far below the watchdog's second checkpoint (45 ticks), so exactly one sample is reported -
+# and prints the admission and the stall so a later failure says which of the two was missing. Host only.
+stall_window=root/'patches/drivers/adreno740-hostsim-stall-window.patch'
+def check_stall_window(*args):
+    return subprocess.run(['git','-C',driver,'apply',*args,str(stall_window)],capture_output=True).returncode==0
+if check_stall_window('--reverse','--check'):
+    print('host simulation watchdog stall window already widened')
+elif check_stall_window('--check'):
+    subprocess.run(['git','-C',driver,'apply',str(stall_window)],check=True)
+else:
+    raise SystemExit('host simulation IOKit shim context differs; refusing partial patch application')
