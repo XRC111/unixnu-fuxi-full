@@ -73,3 +73,17 @@ elif check_preempt('--check'):
     subprocess.run(['git','-C',driver,'apply',str(preempt)],check=True)
 else:
     raise SystemExit('host simulation host_gpu_service context differs; refusing partial patch application')
+# With Preempt linked the host smoke runs for the first time and vkCreateDevice fails: Turnip seeds its client
+# VA heap at the va_start GetDeviceInfo reports and maps the first BO (global_bo) at that address, but the
+# fixture's kernel buffers now occupy GpuPreemptSmmuIova=0x20000000 (the old va_start), so preflight refuses
+# the map as overlapping and Turnip reports VK_ERROR_OUT_OF_DEVICE_MEMORY. Report the driver's real per-process
+# base GpuClientVaStart=0x100000000 instead: above every kernel buffer and still below the 48-bit aperture.
+client_va=root/'patches/drivers/adreno740-hostsim-client-va.patch'
+def check_client_va(*args):
+    return subprocess.run(['git','-C',driver,'apply',*args,str(client_va)],capture_output=True).returncode==0
+if check_client_va('--reverse','--check'):
+    print('host simulation client VA base already relocated')
+elif check_client_va('--check'):
+    subprocess.run(['git','-C',driver,'apply',str(client_va)],check=True)
+else:
+    raise SystemExit('host simulation client VA context differs; refusing partial patch application')

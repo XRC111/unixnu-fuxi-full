@@ -1,0 +1,19 @@
+diff --git a/tests/hostsim/host_gpu_service.cpp b/tests/hostsim/host_gpu_service.cpp
+index eb965fa..bfd5bf5 100644
+--- a/tests/hostsim/host_gpu_service.cpp
++++ b/tests/hostsim/host_gpu_service.cpp
+@@ -76,7 +76,13 @@ int timeread(void *,uint32_t address,uint32_t *value) {
+     if(address==0x0980)ticks+=1000;
+     *value=address==0x0980?uint32_t(ticks):(address==0x0981?uint32_t(ticks>>32):0);return 0;
+ }
+-const NativeAdrenoAbiDeviceInfo info={0x43050a01u,3u<<20,0x1000000ull,0x1fffffffff000ull,0x20000000ull,0x60000000ull,
++/* Turnip seeds its client VA heap at the va_start GetDeviceInfo reports and maps the first BO there: the device global_bo during
++ * vkCreateDevice. The fixture's own kernel buffers occupy GpuPreemptSmmuIova=0x20000000, GpuPreemptSmmu1Iova=0x20001000,
++ * GpuRing1Iova=0x30000000 and GpuMemptrs1Iova=0x30008000, so a client map at the old 0x20000000 collides: preflight returns Busy
++ * and Turnip reports VK_ERROR_OUT_OF_DEVICE_MEMORY on the first BO. Use the driver's real per-process VA base GpuClientVaStart
++ * 0x100000000, above every kernel buffer (0x100000000 + va_size 0x60000000 < 1<<48). Host only: the kernel build never compiles
++ * tests/hostsim. */
++const NativeAdrenoAbiDeviceInfo info={0x43050a01u,3u<<20,0x1000000ull,0x1fffffffff000ull,0x100000000ull,0x60000000ull,
+     16,6,1,4,NativeAdrenoDeviceClientIova,0};
+ const NativeAdrenoRingIo ringio{nullptr,cwrite,cread,cbarrier};
+ const NativeAdrenoRingCache ringcache{nullptr,cpublish,cacquire};
