@@ -57,3 +57,19 @@ elif check_resource_private('--check'):
     subprocess.run(['git','-C',driver,'apply',str(resource_private)],check=True)
 else:
     raise SystemExit('host simulation resource-private header context differs; refusing partial patch application')
+# The host shim links NativeAdrenoSubmit/Ring/UserClient.o into libhostiokit.dylib, but the pinned
+# check-turnip-darwin-host.py (a read-only unixnu script) compiles only nine core objects and leaves out
+# NativeAdrenoPreempt.cpp and NativeAdrenoPublish.cpp. That made the link fail with eight undefined
+# NativeAdrenoPreempt::* symbols and _native_adreno_now_us. Pull the self-contained Preempt translation unit
+# into host_gpu_service.cpp (already in the shim's link, compiled with -I kit so the include resolves) and
+# define native_adreno_now_us over the fixture's mach_absolute_time() double; the kernel build is unaffected
+# (it compiles the real Preempt.cpp/Publish.cpp and never builds tests/hostsim).
+preempt=root/'patches/drivers/adreno740-hostsim-preempt.patch'
+def check_preempt(*args):
+    return subprocess.run(['git','-C',driver,'apply',*args,str(preempt)],capture_output=True).returncode==0
+if check_preempt('--reverse','--check'):
+    print('host simulation Preempt/now_us definitions already present')
+elif check_preempt('--check'):
+    subprocess.run(['git','-C',driver,'apply',str(preempt)],check=True)
+else:
+    raise SystemExit('host simulation host_gpu_service context differs; refusing partial patch application')

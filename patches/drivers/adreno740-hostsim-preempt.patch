@@ -1,0 +1,19 @@
+--- a/tests/hostsim/host_gpu_service.cpp
++++ b/tests/hostsim/host_gpu_service.cpp
+@@ -7,6 +7,16 @@
+ #include "NativeAdrenoGpuContext.h"
+ #include "NativeAdrenoUserClient.h"
+ #include "NativeAdrenoTimer.h"
++/* The pinned check-turnip-darwin-host.py compiles nine NativeAdreno core objects but
++ * omits NativeAdrenoPreempt.cpp, leaving NativeAdrenoSubmit/Ring's preempt calls undefined
++ * when it links libhostiokit.dylib. The kernel build compiles the real Preempt.cpp; do the
++ * same for the host shim by pulling the self-contained translation unit in here (it uses
++ * only the fixture's IOKit/IOLib.h double). This keeps the read-only unixnu script intact. */
++#include "NativeAdrenoPreempt.cpp"
++/* The darwin23 task-role compatibility patch logs a clock sample in setPriority(); its
++ * producer NativeAdrenoPublish.cpp is not compiled by the host shim. The fixture doubles
++ * mach_absolute_time(), so expose the same monotonic count through the weak C entry point. */
++extern "C" uint64_t native_adreno_now_us(void) { return mach_absolute_time(); }
+ #include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
