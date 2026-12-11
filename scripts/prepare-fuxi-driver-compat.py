@@ -40,3 +40,20 @@ elif check_hostsim('--check'):
     subprocess.run(['git','-C',driver,'apply',str(hostsim)],check=True)
 else:
     raise SystemExit('host simulation fixture context differs; refusing partial patch application')
+# The darwin23 patch above still carries the kernel-private <sys/resource_private.h> include: the real
+# kernel build resolves it from the XNU SDK, but the host simulation (scripts/check-turnip-darwin-host.py)
+# compiles this driver with the macOS SDK and only -I tests, where no such private header exists. That made
+# NativeAdrenoUserClient.cpp fail with "fatal error: 'sys/resource_private.h' file not found" before the
+# patch's own compatibility branches could run. Supply the GPU-role surface as an authored double under
+# tests/sys/, which only the host build's -I tests can reach (the kernel build never sees it). It defines
+# the two PRIO_DARWIN_GPU_* macros so the pinned patch selects its real-API branch, plus current_task and
+# task_get_gpu_role stubs for that branch; self-contained so it does not depend on fixture include order.
+resource_private=root/'patches/drivers/adreno740-hostsim-resource-private.patch'
+def check_resource_private(*args):
+    return subprocess.run(['git','-C',driver,'apply',*args,str(resource_private)],capture_output=True).returncode==0
+if check_resource_private('--reverse','--check'):
+    print('host simulation resource_private header already present')
+elif check_resource_private('--check'):
+    subprocess.run(['git','-C',driver,'apply',str(resource_private)],check=True)
+else:
+    raise SystemExit('host simulation resource-private header context differs; refusing partial patch application')

@@ -1,0 +1,25 @@
+diff --git a/tests/sys/resource_private.h b/tests/sys/resource_private.h
+new file mode 100644
+index 0000000..282bca9
+--- /dev/null
++++ b/tests/sys/resource_private.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: MIT */
++/* Hostsim-only stand-in for the XNU-private <sys/resource_private.h>.
++ * The host build compiles this driver against a macOS SDK, which has no XNU
++ * private headers. The real kernel build resolves this include from the XNU
++ * SDK, so this authored double is only ever reached through -I tests (see
++ * scripts/check-turnip-darwin-host.py). It supplies exactly the GPU-role
++ * surface the pinned driver's darwin23 compatibility patch uses: the two
++ * priority macros select the real-API branch, and current_task/task_get_gpu_role
++ * keep that branch host-compilable with the foreground role. Self-contained:
++ * it must not depend on the include order of XnuMemoryFixture.h. */
++#ifndef NATIVE_ADRENO_HOSTSIM_RESOURCE_PRIVATE_H
++#define NATIVE_ADRENO_HOSTSIM_RESOURCE_PRIVATE_H
++#include <cstdint>
++/* The host simulation has no GPU task policy: every task renders foreground. */
++#define PRIO_DARWIN_GPU_BACKGROUND 1
++#define PRIO_DARWIN_GPU_UTILITY 2
++static inline void *current_task() { return reinterpret_cast<void *>(1); }
++static inline int32_t task_get_gpu_role(void *) { return 0; }
++#endif
