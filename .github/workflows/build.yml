@@ -121,6 +121,33 @@ jobs:
       - name: Select the device
         working-directory: unixnu
         run: ./unixnu defconfig fuxi_full_defconfig --device "$GITHUB_WORKSPACE/fuxi"
+      - name: Warm the firmware feeds
+        working-directory: unixnu
+        run: |
+          # edk2 (microsoft/mu_basecore) is the one source only 'build firmware' needs, and the firmware step
+          # is the last build step: the fetch it does there lands 58 minutes into the job, after every other
+          # network call has finished. On run 48932903029 that fetch was the job's only remaining egress and
+          # it died in it -- "fatal: unable to access 'https://github.com/microsoft/mu_basecore.git/': Could
+          # not resolve host: github.com" -- while 'build payload' fifteen seconds earlier had succeeded.
+          # Nothing in the workflow touches DNS, so the runner's resolver had simply stopped answering; the
+          # firmware output died with it, one step before the boot image was packed.
+          #
+          # Fetch the same pin here instead, at minute two. The firmware step then finds a clone whose HEAD is
+          # already the wanted commit, and feeds.fetch skips it without contacting the network at all
+          # (checked by running 'unixnu fetch edk2' with the feed warm inside 'unshare -n': it completes in
+          # 0.1s and writes the identical lock).
+          #
+          # Deliberately not fatal. If the resolver is already dead this early the firmware step would fail
+          # the same way, so it keeps its own attempt; this step must never be the reason a build stops
+          # before the expensive stages.
+          for attempt in 1 2 3; do
+            if ./unixnu fetch edk2 --device "$GITHUB_WORKSPACE/fuxi"; then
+              exit 0
+            fi
+            echo "::warning::edk2 fetch attempt $attempt failed; retrying in 30s"
+            sleep 30
+          done
+          echo "::warning::edk2 is not warm; the firmware step will fetch it itself"
       - name: Restore the IPSW windows
         id: ipsw-cache
         uses: actions/cache/restore@v4
