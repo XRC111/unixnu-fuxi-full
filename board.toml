@@ -240,7 +240,26 @@ persistent_data = true
 ipad_identity = true
 unique_chip_id = "required"          # the platform seed is not stored in any repository
 
-# Image parameters come from the Mu-Silicium device config; [bootimg.image] would override them.
+# The boot image fuxi's ABL actually accepts. Three measured constraints, all from the earlier port's device
+# work (unixnu-fuxi, evidence in fuxi_touch_panel_porting.md): `fastboot boot` rejects a v4 image with
+# "Invalid Parameter", so the container is v0; a firmware base address in the header is rejected with
+# "Load Error", so text_offset is 0 and the shim copies the firmware volume to its own address; and the ABL
+# leaves the boot image's ramdisk in vendor_boot where the firmware cannot see it, so the payload rides in
+# the kernel field rather than the ramdisk field.
+#
+# A v3 image assembled the other way (payload in the ramdisk field) is what the first CI runs shipped, and
+# `fastboot boot` answers "Bad Buffer Size" for it - the ABL's v3 path does not carry this board. The
+# ramdisk field still gets the firmware's own small placeholder, which is what the reference recipe boots.
+[bootimg]
+payload = "image"
+
+[bootimg.image]
+header_version = 0
+base = 0x00000000
+kernel_offset = 0x00008000
+tags_offset = 0x01e00000
+pagesize = 4096
+text_offset = 0
 
 # fuxi.dtb already contains /reserved-memory/splash_region, so do not add it again.
 # The legacy `unixnu bootimg` node patch fails on that node with FDT_ERR_EXISTS;

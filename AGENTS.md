@@ -21,17 +21,23 @@
     --gpu-addon out/fuxi/build/fuxi-gpu-addon.ngpu \
     --skip-setup
   ```
-- boot image 只能由 `uefi-fuxi/scripts/bootimage.py` 生成，禁止 `./unixnu bootimg`：
+- boot image 由 `scripts/make-boot-image.py` 生成，禁止 `./unixnu bootimg`，也不要再找
+  `uefi-fuxi/scripts/bootimage.py`（那个路径在 uefi-fuxi 里从来不存在）：
   ```sh
-  python3 uefi-fuxi/scripts/bootimage.py \
-    --ramdisk UniXNU/out/fuxi/payload/payload.img \
-    -o UniXNU/out/fuxi/boot/boot.img
+  python3 scripts/make-boot-image.py --uefi uefi-fuxi --fd-base 0xA7100000 \
+    --firmware <SILICIUM_UEFI.fd> --payload UniXNU/out/fuxi/payload/payload.img \
+    --dtb uefi-fuxi/Platforms/Xiaomi/fuxiPkg/FdtBlob/sm8550-xiaomi-fuxi.dtb \
+    --text-offset 0 --output UniXNU/out/fuxi/boot/boot.img \
+    --report UniXNU/out/fuxi/boot/bootimage.json
   ```
+  fuxi 的 ABL 只吃 v0 容器、payload 在内核字段的镜像：v4 报 `Invalid Parameter`，v3 报
+  `Bad Buffer Size`，而 ABL 会把启动镜像的 ramdisk 留在 vendor_boot，固件读不到。三条都在
+  `board.toml [bootimg]` 里记了出处。
 - 交付前必须验证，四项缺一不算完成：
   - `UniXNU/out/fuxi/payload/payload.json` 中 `trust_cache_sha256` 非空。
   - `UniXNU/out/fuxi/payload/payload.json` 中 `gpu_addon_sha256` 非空。
   - `MTOOLS_SKIP_CHECK=1 mdir -i UniXNU/out/fuxi/payload/payload.img ::/EFI/UNIXNU/PAYLOADS` 能看到 `kernel.macho.trustcache`。
-  - `UniXNU/out/fuxi/boot/bootimage.json` 中 `header_version` 为 `3`。
+  - `UniXNU/out/fuxi/boot/bootimage.json` 中 `header_version` 为 `0`，`payload_in` 为 `kernel`。
 - GPU 输入改动后必须重跑 `unixnu-fuxi` 的 fuxi-gmu prepare，并确认生成的 `ShengGmuVotesSource.h` 中 `SHENG_GPU_BANDWIDTHS` 第一个元素是 `0`。
 - `GpuPowerProbe.cpp` 的 GMU MMIO 窗口使用 fuxi 值：`0x3d68000 / 0x37000 / delta 0x68000`；不要沿用 sheng 的 `0x3d6a000 / 0x35000 / delta 0x6a000`。
 

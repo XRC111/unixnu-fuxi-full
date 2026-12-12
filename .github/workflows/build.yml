@@ -9,10 +9,11 @@ name: Build
 # The packaging rules come from AGENTS.md and are not optional:
 #   - the payload takes --owner-trust-cache (a bundle carrying the AdrenoMetal plugin CDHashes) and
 #     --gpu-addon, not --trust-cache alone;
-#   - the boot image is made by uefi-fuxi/scripts/bootimage.py, never by `unixnu bootimg`;
+#   - the boot image is made by scripts/make-boot-image.py, never by `unixnu bootimg` and never by
+#     mkbootimg directly: fuxi's ABL boots only a v0 container with the payload in the kernel field;
 #   - four checks decide whether the result is deliverable:
 #     payload.json trust_cache_sha256, payload.json gpu_addon_sha256, the trustcache inside the payload
-#     image, and header_version 3 in bootimage.json.
+#     image, and header_version 0 with payload_in kernel in bootimage.json.
 
 on:
   push:
@@ -523,13 +524,29 @@ jobs:
           # failed before mkbootimg ran (run 80). unixnu-output.py takes either shape and reports a missing
           # directory itself.
           out=$(python3 "$GITHUB_WORKSPACE/fuxi/scripts/unixnu-output.py" --checkout unixnu)
-          # mkbootimg.py, not `unixnu bootimg`: the latter defaults to header_version 0, and the deliverable
-          # is version 3. The generator lives in Resources/Scripts of the uefi-fuxi checkout; there is no
-          # uefi-fuxi/scripts/bootimage.py, which is the name the packaging rules used to name.
+          # v0 with the payload in the kernel field, which is the only shape this board's ABL boots. The
+          # reasoning and the three measurements are in board.toml [bootimg]; the short version is that
+          # `fastboot boot` answers "Bad Buffer Size" to the v3 image the earlier runs shipped and
+          # "Invalid Parameter" to v4, and that the ABL keeps the boot image's ramdisk in vendor_boot where
+          # the firmware cannot read it.
+          #
+          # The firmware geometry is the device config's, not a guess: Resources/Configs/fuxi.toml carries
+          # [uefi_fd] base and size, and its comment records that putting that base in the shim's ARM64
+          # header makes the ABL answer "Load Error" - hence text_offset 0.
           mkdir -p "$RUNNER_TEMP/image"
+          uefi="$GITHUB_WORKSPACE/uefi-fuxi"
+          fd_base=$(python3 -c 'import sys,tomllib; print(hex(tomllib.load(open(sys.argv[1],"rb"))["uefi_fd"]["base"]))' "$uefi/Resources/Configs/fuxi.toml")
+          dtb="$uefi/Platforms/Xiaomi/fuxiPkg/FdtBlob/sm8550-xiaomi-fuxi.dtb"
+          fd=$(find unixnu/out -path '*/firmware/*/SILICIUM_UEFI.fd' -o -name 'SILICIUM_UEFI.fd' | head -n 1)
+          [ -n "$fd" ] || { echo "::error::SILICIUM_UEFI.fd not found; build firmware first"; exit 1; }
+          [ -f "$dtb" ] || { echo "::error::$dtb is missing from the uefi checkout"; exit 1; }
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/make-boot-image.py" \
-            --mkbootimg "$GITHUB_WORKSPACE/uefi-fuxi/Resources/Scripts/mkbootimg.py" \
-            --ramdisk "$out/payload/payload.img" \
+            --uefi "$uefi" \
+            --firmware "$fd" \
+            --fd-base "$fd_base" \
+            --payload "$out/payload/payload.img" \
+            --dtb "$dtb" \
+            --text-offset 0 \
             --output "$RUNNER_TEMP/image/boot.img" \
             --report "$out/boot/bootimage.json"
           ls -l "$RUNNER_TEMP/image/boot.img"
