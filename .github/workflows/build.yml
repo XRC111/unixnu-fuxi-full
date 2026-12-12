@@ -481,10 +481,11 @@ jobs:
       - name: Pack the boot image
         run: |
           set -e
-          # Absolute: `unixnu status` reports the output relative to the unixnu checkout (out/fuxi), and
-          # every path below is used from the workspace root.
-          out=$(cd unixnu && ./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
-          out="$(cd "unixnu/$out" && pwd)"
+          # `unixnu status --json` prints `output` absolute (str(ctx.work); expand() resolves it), so it must
+          # not be prefixed with the checkout name: `cd "unixnu/$out"` built unixnu//Users/.../out/fuxi and
+          # failed before mkbootimg ran (run 80). unixnu-output.py takes either shape and reports a missing
+          # directory itself.
+          out=$(python3 "$GITHUB_WORKSPACE/fuxi/scripts/unixnu-output.py" --checkout unixnu)
           # mkbootimg.py, not `unixnu bootimg`: the latter defaults to header_version 0, and the deliverable
           # is version 3. The generator lives in Resources/Scripts of the uefi-fuxi checkout; there is no
           # uefi-fuxi/scripts/bootimage.py, which is the name the packaging rules used to name.
@@ -498,8 +499,8 @@ jobs:
       - name: Check the deliverable
         run: |
           set -e
-          out=$(cd unixnu && ./unixnu status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["output"])')
-          out="$(cd "unixnu/$out" && pwd)"
+          # Same helper as the pack step: `output` is absolute, and `unixnu/` + absolute is not a path.
+          out=$(python3 "$GITHUB_WORKSPACE/fuxi/scripts/unixnu-output.py" --checkout unixnu)
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/check-deliverable.py" \
             "$out/payload/payload.json" "$out/payload/payload.img" "$out/boot/bootimage.json"
       - name: Encrypt the boot image
