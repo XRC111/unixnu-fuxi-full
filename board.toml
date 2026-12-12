@@ -194,7 +194,10 @@ kernel_args = [
   "sheng-gpu-power=9",
   "sheng-gpu-pause-us=100",
   "sheng-disable-watchdogd=1",
-  "sheng-disable-jobs=com.apple.identityservicesd,com.apple.locationd,com.apple.CommCenter,com.apple.bluetoothd,com.apple.liveactivitiesd",
+  # Only the label sheng-lite=1 does not already cover: lite_jobs (BootWatchdogPolicy.c) starts with
+  # identityservicesd, locationd, CommCenter and bluetoothd, so listing them here as well wrote the same
+  # <key> twice and spent 109 bytes against DarwinBoot's 1024-byte command line buffer for nothing.
+  "sheng-disable-jobs=com.apple.liveactivitiesd",
   "sheng-lite=1",
   "sheng-data-persist=2",
   "qcom-usb-debug=1",
