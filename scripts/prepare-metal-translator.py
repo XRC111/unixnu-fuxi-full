@@ -5,7 +5,9 @@ The bridge is a Rust static library linking the translator at .cache/gpu-referen
 checkout is workstation state like the Mesa one: a clean clone of this repository has no .cache at all.
 Unlike Mesa, nothing is patched here - build-adreno-metal-bridge.py applies the recorded patches itself and
 checks the tree against each prefix of the patch sequence, so a source tree that already carries them would
-be rejected. This only fetches the pinned revision and confirms it is the one the pins describe.
+be rejected. That makes an un-patched checkout the contract, and the cache hands back the patched tree the
+previous bridge build left behind, so this fetches the pinned revision, reverts whatever the cache carried,
+and confirms the result is the one the pins describe.
 """
 import argparse
 import hashlib
@@ -87,6 +89,30 @@ def fetch(tree, pin):
     return source
 
 
+def restore(source):
+    """Put the checkout back to the pinned revision, keeping ignored build output.
+
+    The bridge build applies its recorded patch series in place, into this same checkout, and never reverts
+    it: build-adreno-metal-bridge.py ends by checking the tree against the last patch state, not by undoing
+    anything. gpu-cache-sync.py then saves that tree, so the next run restores a source that already carries
+    the patches - and this script's `head(source) == commit` shortcut waves it through. Patch 0014 edits
+    crates/metal2vulkan/src/device/policy.rs, so the pinned digest of that file catches it, but only after
+    the fact, as a failure that reads like a bad pin rather than a stale cache.
+
+    A tree that equals HEAD again is exactly the empty prefix of the patch series, which is the state the
+    bridge's prefix check accepts. `clean -d` keeps `**/target/`: it is ignored, so the warm cargo output
+    survives while the files the patches added are discarded.
+    """
+    dirty = run(['git', '-C', source, 'status', '--porcelain'])
+    if not dirty.strip():
+        return 0
+    changed = len(dirty.splitlines())
+    run(['git', '-C', source, 'reset', '--hard', '--quiet', 'HEAD'])
+    run(['git', '-C', source, 'clean', '--quiet', '-d', '-f'])
+    log(f'discarded {changed} modified or untracked path(s) a previous bridge build left in the cache')
+    return changed
+
+
 def verify_files(source, pin):
     """The pins record the digest of a few files: a proxy for "this is the tree the patches were written
     against", which costs one fetch rather than the whole history."""
@@ -114,6 +140,7 @@ def main() -> int:
     pin = json.loads(pin_path.read_text())['translator']
 
     source = fetch(tree, pin)
+    restore(source)
     verify_files(source, pin)
     log('translator input ready')
     return 0
