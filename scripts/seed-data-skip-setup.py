@@ -24,6 +24,12 @@ import packed_ramdisk
 BUILD, VERSION = '21H461', '17.7.11'
 MOBILE = 501
 
+# The directories a Data volume has to carry for the preferences below to be the ones the system reads.
+# A device's Data volume already has all of them; this repository's does not (see prepare_data_tree).
+SKELETON = ('mobile', 'mobile/Library', 'mobile/Library/Preferences', 'mobile/Library/Caches', 'mobile/Media',
+            'containers', 'containers/Bundle', 'containers/Data/System', 'containers/Shared/SystemGroup',
+            'containers/Temp')
+
 def merge_pref(var, name, values):
     path = var / 'mobile/Library/Preferences' / (name + '.plist')
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,6 +38,58 @@ def merge_pref(var, name, values):
     path.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
     os.chmod(path, 0o600)
     print('pref', name, sorted(values))
+
+def prepare_data_tree(mount):
+    """Give the seed the /mobile tree the preferences have to live in.
+
+    This repository's seed is made by make-data-seed.py, which formats a *fresh* APFS container: the
+    volume is valid and mountable but has no directory entries at all, so /mobile is absent by
+    construction. The upstream guard then reported "wrong base image?" on the one seed this board
+    actually passes, and the payload step died before it wrote a single preference (CI run 48927474799,
+    after the UUID/checksum fix made the seed mountable at all).
+
+    Only an empty volume is filled in. A volume that already carries files but no /mobile is a different
+    Data volume, and writing preferences nothing will read would hide that instead of reporting it.
+    """
+    if (mount / 'mobile').is_dir():
+        return False
+    # macOS adds its own bookkeeping directories (.fseventsd, .Spotlight-V100) to a volume it mounts; they
+    # say nothing about whether the seed carries a system, so they do not count as content.
+    existing = sorted(entry.name for entry in mount.iterdir() if not entry.name.startswith('.'))
+    if existing:
+        sys.exit('The Data seed has no /mobile and is not empty (' + ', '.join(existing) + '); wrong base image?')
+    for rel in SKELETON:
+        directory = mount / rel
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o755)
+    print('empty Data volume: created', ', '.join(SKELETON))
+    return True
+
+def populate(mount):
+    """Write the Setup-skipping preferences and the container directories into a mounted Data seed."""
+    created = prepare_data_tree(mount)
+    merge_pref(mount, 'com.apple.migration', {
+        'LastSystemVersion': BUILD,
+        'DMUserDataDisposition': {'SyntheticDidUpgrade': False, 'buildVersion': BUILD}})
+    merge_pref(mount, 'com.apple.springboard', {
+        'BKNoWatchdogs': True,
+        'FBLaunchWatchdogExceptions': {'com.apple.purplebuddy': 100.0},
+        'MCForceShowCloudConfigurationUI': False})
+    merge_pref(mount, 'com.apple.purplebuddy', {
+        'SetupDone': True, 'SetupFinishedAllSteps': True, 'SetupVersion': 11, 'daemonizeNeedsToRun': False})
+    merge_pref(mount, 'com.apple.purplebuddy.notbackedup', {
+        k: False for k in ('ShouldRunDiagnosticsMiniBuddy', 'ShouldRunHSA2MiniBuddy', 'ShouldRunKeychainSyncMiniBuddy',
+                           'ShouldRunMesaMiniBuddy', 'ShouldRunPaymentMiniBuddy', 'ShouldRunStandardMiniBuddy',
+                           'SilentICDPUpgrade')})
+    merge_pref(mount, 'com.apple.managedconfiguration.notbackedup', {
+        'LockdownActivationIndicatesCloudConfigurationAvailable': False})
+    for sub in ('Bundle', 'Data/System', 'Shared/SystemGroup', 'Temp'):
+        d = mount / 'containers' / sub
+        if not d.is_dir():
+            d.mkdir(parents=True)
+            os.chmod(d, 0o755)
+            print('mkdir', d.relative_to(mount))
+    return created
 
 def main():
     if len(sys.argv) != 3:
@@ -55,29 +113,7 @@ def main():
              '-mountpoint', str(mount), '-plist', str(raw)]))
         device = attached['system-entities'][0]['dev-entry']
         try:
-            if not (mount / 'mobile').is_dir():
-                sys.exit('The Data seed has no /mobile; wrong base image?')
-            merge_pref(mount, 'com.apple.migration', {
-                'LastSystemVersion': BUILD,
-                'DMUserDataDisposition': {'SyntheticDidUpgrade': False, 'buildVersion': BUILD}})
-            merge_pref(mount, 'com.apple.springboard', {
-                'BKNoWatchdogs': True,
-                'FBLaunchWatchdogExceptions': {'com.apple.purplebuddy': 100.0},
-                'MCForceShowCloudConfigurationUI': False})
-            merge_pref(mount, 'com.apple.purplebuddy', {
-                'SetupDone': True, 'SetupFinishedAllSteps': True, 'SetupVersion': 11, 'daemonizeNeedsToRun': False})
-            merge_pref(mount, 'com.apple.purplebuddy.notbackedup', {
-                k: False for k in ('ShouldRunDiagnosticsMiniBuddy', 'ShouldRunHSA2MiniBuddy', 'ShouldRunKeychainSyncMiniBuddy',
-                                   'ShouldRunMesaMiniBuddy', 'ShouldRunPaymentMiniBuddy', 'ShouldRunStandardMiniBuddy',
-                                   'SilentICDPUpgrade')})
-            merge_pref(mount, 'com.apple.managedconfiguration.notbackedup', {
-                'LockdownActivationIndicatesCloudConfigurationAvailable': False})
-            for sub in ('Bundle', 'Data/System', 'Shared/SystemGroup', 'Temp'):
-                d = mount / 'containers' / sub
-                if not d.is_dir():
-                    d.mkdir(parents=True)
-                    os.chmod(d, 0o755)
-                    print('mkdir', d.relative_to(mount))
+            populate(mount)
         finally:
             subprocess.run(['hdiutil', 'detach', device], check=True)
         if raw.read_bytes()[32:36] != b'NXSB':
