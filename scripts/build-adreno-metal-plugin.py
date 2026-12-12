@@ -48,6 +48,16 @@ if IOS17E:
     # The Linux clang is newer than Xcode's: -Wunused-but-set-global (not in Apple clang) flags a write-only diagnostic global.
     base += ['-Wno-unknown-warning-option', '-Wno-unused-but-set-global']
     base += ['-DNATIVE_ADRENO_IOS17_ARM64E=1']   # 21H16: no 24A446 cache addresses (NativeAdrenoMetalPlugin.mm)
+# The plugin's only non-ARM64E consumer is the iOS 17 arm64 bundle, and NativeAdrenoMetalPlugin.mm defines
+# patchFramebufferBranch (the 24A446 framebuffer-format experiment) beside a caller that sits entirely inside
+# `#if defined(__arm64e__)`. An arm64 compile therefore emits a static function nothing can call, and with -Werror
+# that single diagnostic ends the step - after Mesa, the bridge and the host smoke - as
+# "unused function 'patchFramebufferBranch' [-Werror,-Wunused-function]". The source is a read-only pin, so the
+# target that cannot call it is the side that says so: downgrade this one diagnostic for that compile instead of
+# dropping -Werror, which stays in force for every other warning, and keep printing it rather than silencing it, so
+# the next unused function still shows up in the log. ARM64E targets call the function and need no exemption; the
+# probe daemon's two translation units are unaffected (no file-scope function, no arm64e guard).
+UNUSED_ON_ARM64 = [] if ARM64E else ['-Wno-error=unused-function']
 source_hash = hashlib.sha256()
 for path in sorted((ROOT / 'drivers/AdrenoMetal').rglob('*')):
     if path.is_file() and '.git' not in path.parts and path.suffix in ('.h','.mm','.cpp','.rs','.patch'):
@@ -114,7 +124,7 @@ exe = code_dir / 'NativeAdrenoMetal'
 # render server's sandbox may refuse to read the list file beside the bundle, and the plugin then primes from this copy (PrimeShaders.h).
 PRIME_LIST = ROOT / 'build/prime-list.txt'
 prime_section = [f'-Wl,-sectcreate,__DATA,__primelist,{PRIME_LIST}'] if PRIME_LIST.is_file() else []
-subprocess.run([*(['xcrun', 'clang++'] + base[2:]), '-std=c++17', '-fobjc-arc', '-Wno-deprecated-declarations', '-bundle',
+subprocess.run([*(['xcrun', 'clang++'] + base[2:]), '-std=c++17', '-fobjc-arc', '-Wno-deprecated-declarations', *UNUSED_ON_ARM64, '-bundle',
                 '-I', ROOT / 'drivers/Adreno740', '-I', ROOT / 'kits/AdrenoPM4', '-I', VULKAN_INCLUDE, '-I', ROOT / 'build/turnip-smoke',
                 '-x', 'objective-c++', ROOT / 'drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm',
                 ROOT / 'drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm', '-x', 'none', pm4, BRIDGE,
