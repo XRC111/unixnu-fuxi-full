@@ -55,7 +55,7 @@ Beyond the arguments the board generates, these are the fuxi-specific switches a
 | Payload volume | `FUXIESP`, 176 MiB | `board.toml` |
 | Owned memory | `0x130000000` | `board.toml` |
 | Firmware | `Platforms/Xiaomi/fuxiPkg/fuxi.dsc`, config `fuxi` | `board.toml` |
-| Boot image | header v3, packed by `uefi-fuxi/scripts/bootimage.py` | `BUILD-PROGRESS.md` |
+| Boot image | header v0, payload in the kernel field, packed by `scripts/make-boot-image.py` | `board.toml [bootimg]`, `BUILD-PROGRESS.md` |
 
 ## Scripts
 
@@ -75,7 +75,8 @@ Beyond the arguments the board generates, these are the fuxi-specific switches a
 | `scripts/read-sheng-log.py` | decode the UFS log window pulled from userdata |
 | `scripts/make-original-system-trust.py` | assemble the original static/System trust bundle from the fetched IPSW components |
 | `scripts/prepare-turnip-source.py` | fetch the pinned Mesa source, apply `patches/mesa/`, build the meson venv and bison |
-| `scripts/make-boot-image.py` | pack `payload.img` with `mkbootimg.py` at header_version 3 and record what the image actually says |
+| `scripts/make-boot-image.py` | assemble the v0 image this ABL boots: gzip(BootShim + firmware volume + payload) plus the device tree, with a placeholder ramdisk, and record what the image actually says |
+| `scripts/test-make-boot-image.py` | exercise that assembly without an aarch64 toolchain, by substituting a shim of the same shape |
 | `ci/decrypt-boot-image.sh` | decrypt a CI artifact with the recipient private key |
 
 ## The prelinked candidate

@@ -585,3 +585,58 @@ trap 触发 SIGTRAP；它崩溃/重启循环卡住渲染服务（backboardd 停�
 
 - [ ] 查 SessionSyncEngine + 0x1d4f8 的具体 trap 原因（Swift 越界/未实现路径），确认是
       数据迁移（persistent Data seed）还是 SessionCore 依赖缺了某个 XPC 服务。
+
+## 十三、启动镜像的容器版本（2026-12-13）
+
+### 现象
+
+run 82 的 `boot.img`（176 MiB、header v3、payload 在 ramdisk 字段）用 `fastboot boot` 上机：
+
+```text
+Sending 'boot.img' (180228 KB)   OKAY
+Booting                          FAILED (remote: 'Failed to load/authenticate boot image: Bad Buffer Size')
+```
+
+换成 8 KiB 的手工 v0 镜像、100 MiB 的截断镜像，报同一条错。刷进 `boot_b`（`Writing 'boot_b' OKAY`）
+再 `set_active b` 也起不来，回到 bootloader。
+
+### 排除
+
+- **不是尺寸**：`boot_a` / `boot_b` 都是 `0xC000000`（192 MiB），镜像 176 MiB 放得下；
+  `max-download-size` 768 MiB。5.7 KB 的最小合法 v3 镜像一样被拒。
+- **不是槽位**：刷 `boot_b` 成功、切换成功，ABL 仍然拒绝。它解析头部，与镜像从哪个槽来无关。
+- **不是 `secure: yes`**：`unlocked: yes`，解锁生效；`secure` 指硬件安全态。
+
+### 根因
+
+`fuxi_touch_panel_porting.md` 里那三条实测约束，新仓库的打包流程三条全违反：
+
+| 约束 | 需要 | run 82 |
+| --- | --- | --- |
+| 容器版本 | v0（v4 报 `Invalid Parameter`） | v3 |
+| ARM64 头 `text_offset` | 0（写固件地址报 `Load Error`） | 未设 |
+| payload 位置 | 内核字段（ABL 把 ramdisk 留在 vendor_boot，固件读不到） | ramdisk 字段 |
+
+`uefi-fuxi` 自己的 `Resources/Configs/fuxi.toml` 也写着同一条：把 `FD_BASE` 写进镜像头会让 ABL 答
+`Failed to load image from partition: Load Error`，所以 `text_offset = 0`，由位置无关的 shim 自己把
+固件卷搬到固件地址。
+
+### 修复
+
+`scripts/make-boot-image.py` 重写：从 `BootShim/BootShim.S` 编 shim（四个宏：`FD_BASE`、`FD_SIZE`、
+`REQUIRES_KERNEL_HEADER`、`TEXT_OFFSET`），把 `text_offset` 和总长写进 ARM64 头（偏移 8 和 16），
+gzip 打包 `shim + 固件卷 + payload`，设备树追加在 gzip 流之后，最后写 v0 头（内核字段指向整块，
+ramdisk 字段放固件仓库的 `Resources/ramdisk` 占位）。每一步都从成品文件回读校验。
+
+交付检查跟着改：`header_version` 0 与 `payload_in` `kernel` 取代原来的 `header_version` 3。
+
+### 回滚被拒的启动
+
+`fastboot boot` 被拒后，A 槽会被标成 `slot-unbootable:a:yes`，之后每次重启都回 bootloader。
+
+```sh
+fastboot set_active a     # 清 slot-unbootable，数据不动
+fastboot reboot
+```
+
+一条命令，不用重刷。
