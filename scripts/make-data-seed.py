@@ -39,23 +39,40 @@ LABEL = 'Data'
 HERE = Path(__file__).resolve().parent
 
 # APFS object types and offsets this script writes into. apfs_superblock_t starts with obj_phys_t, so
-# o_cksum is at 0, o_type at 0x18 and the APSB magic at 0x20; apfs_vol_uuid follows apfs_total_blocks_freed
-# at 0x108. o_type keeps the object type in its low 16 bits and flags above them, and a volume superblock's
-# type is OBJECT_TYPE_FS (0x0d), not a byte value.
+# o_cksum is at 0, o_type at 0x18 and the APSB magic at 0x20. apfs_vol_uuid is at 0xF0, right after
+# apfs_total_blocks_freed (see apfs_superblock in apfsprogs' include/apfs/raw.h, and 0x108, where this
+# script used to write it, is apfs_fs_flags followed by apfs_formatted_by). o_type keeps the object type
+# in its low 16 bits and flags above them, and a volume superblock's type is OBJECT_TYPE_FS (0x0d).
 OBJECT_TYPE_FS = 0x0000000D
 OBJECT_TYPE_MASK = 0x0000FFFF
 VOLUME_MAGIC_AT = 0x20
 VOLUME_TYPE_AT = 0x18
-VOLUME_UUID_AT = 0x108
+VOLUME_UUID_AT = 0xF0
+# apfs_fs_flags: UNENCRYPTED | ONEKEY | SPILLEDOVER | RUN_SPILLOVER_CLEANER | ALWAYS_CHECK_EXTENTREF. A
+# fresh volume only ever sets these, so a bit outside them means the object layout moved and the field
+# this script calls the UUID is not the UUID any more -- stop rather than seal a superblock the kernel
+# will refuse to mount.
+VOLUME_FLAGS_AT = 0x108
+VOLUME_FLAGS_KNOWN = 0x1F
+VOLUME_NAME_AT = 0x2C0
 
 
 def fletcher64(data: bytes) -> int:
-    """The checksum APFS seals an object with: Fletcher-64 over the block, its own field counted as zero."""
+    """The checksum APFS seals an object with.
+
+    APFS uses the nvdimm form of Fletcher-64: sum1/sum2 accumulate over the block's 32-bit words without
+    intermediate reduction, and the two halves of the result are the complements that make those sums wrap
+    to 0xFFFFFFFF (apfsprogs' lib/checksum.c reimplements it the same way, and apfsck compares against it).
+    The naive (sum2 << 32) | sum1 with a modulo after every word is a different checksum -- it agrees on
+    the high half and differs in the low half, so every block sealed with it reads as "bad checksum".
+    """
     sum1 = sum2 = 0
     for word in struct.unpack(f'<{len(data) // 4}I', data):
-        sum1 = (sum1 + word) % 0xFFFFFFFF
-        sum2 = (sum2 + sum1) % 0xFFFFFFFF
-    return (sum2 << 32) | sum1
+        sum1 += word
+        sum2 += sum1
+    c1 = 0xFFFFFFFF - (sum1 + sum2) % 0xFFFFFFFF
+    c2 = 0xFFFFFFFF - (sum1 + c1) % 0xFFFFFFFF
+    return (c2 << 32) | c1
 
 
 def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
@@ -63,8 +80,9 @@ def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
 
     newfs_apfs used to take -u for this and macOS 26 dropped it (the option was never in its man page).
     The kernel finds the Data volume by UUID, so the value still has to be there. Each superblock is
-    patched and its o_cksum recomputed over the block with the field zeroed, which is how APFS seals it,
-    and every copy is written because a container can carry more than one.
+    patched and its o_cksum recomputed over the bytes after the checksum field, which is what APFS
+    covers (apfsck: fletcher64(obj + 8, size - 8)), and every copy is written because a container can
+    carry more than one.
     """
     want = uuid.UUID(volume_uuid).bytes
     patched = 0
@@ -83,9 +101,18 @@ def patch_volume_uuid(image: Path, volume_uuid: str) -> int:
                 seen += 1
                 if struct.unpack_from('<I', data, rel + VOLUME_TYPE_AT)[0] & OBJECT_TYPE_MASK != OBJECT_TYPE_FS:
                     continue
+                flags = struct.unpack_from('<Q', data, rel + VOLUME_FLAGS_AT)[0]
+                if flags & ~VOLUME_FLAGS_KNOWN:
+                    raise SystemExit(
+                        f'the volume superblock at {offset + rel:#x} has fs_flags {flags:#x}, past the known '
+                        f'{VOLUME_FLAGS_KNOWN:#x} bits: the object layout moved, so {VOLUME_UUID_AT:#x} is no '
+                        f'longer apfs_vol_uuid and writing there would corrupt the volume')
+                name = bytes(data[rel + VOLUME_NAME_AT:rel + VOLUME_NAME_AT + 32]).split(b'\x00')[0]
+                print('volume "%s" at %#x, fs_flags %#x'
+                      % (name.decode('utf-8', 'replace'), offset + rel, flags), flush=True)
                 data[rel + VOLUME_UUID_AT:rel + VOLUME_UUID_AT + 16] = want
                 struct.pack_into('<Q', data, rel, 0)
-                struct.pack_into('<Q', data, rel, fletcher64(bytes(data[rel:rel + PAGE])))
+                struct.pack_into('<Q', data, rel, fletcher64(bytes(data[rel + 8:rel + PAGE])))
                 patched += 1
                 changed = True
             if changed:
