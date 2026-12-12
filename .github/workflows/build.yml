@@ -226,20 +226,57 @@ jobs:
           key: wifi-deps-${{ hashFiles('fuxi/drivers/Ath12kWifiLegacy/tools/fetch-sources.sh') }}
           enableCrossOsArchive: true
       - name: Fetch the WCN7850 firmware
-        # The three files (amss.bin, m3.bin, board-2.bin) and manifest.json are extracted from the device and
-        # never committed. Set the WIFI_FW_URL repository variable to a tar or zip of that directory to have
-        # CI build the Wi-Fi module; without it the build still links, with the stub probe entry points and no
+        # The four files (amss.bin, m3.bin, board-2.bin, board.bin) and manifest.json come from the device and
+        # are never committed. Without them the build still links, with the stub probe entry points and no
         # Wi-Fi service, and this step says so instead of failing silently.
+        #
+        # Two ways to supply them, because the firmware is proprietary and cannot live in this public
+        # repository:
+        #
+        #   WIFI_FW_ASSET  an owner/repo release asset, fetched through the API with WIFI_FW_TOKEN. The asset
+        #                  sits in a private repository, and GITHUB_TOKEN cannot read another repository's
+        #                  private releases, so a PAT is what this path needs.
+        #   WIFI_FW_URL    a plain URL, for a mirror or a local upload. No credentials.
+        #
+        # board.bin is the unnamed board data. ath12k_core_fetch_bdf builds the board-2.bin lookup name from
+        # the chip id and board id the firmware reports over QMI, and neither can be read off the device, so
+        # the named entries are a guess that may miss; board.bin is loaded as-is after both misses. Producing
+        # it is scripts/make-board2.py's second output.
         env:
           WIFI_FW_URL: ${{ vars.WIFI_FW_URL }}
+          WIFI_FW_ASSET: ${{ vars.WIFI_FW_ASSET }}
+          WIFI_FW_TOKEN: ${{ secrets.WIFI_FW_TOKEN }}
         run: |
-          if [ -z "$WIFI_FW_URL" ]; then
-            echo "::warning::WIFI_FW_URL is not set; the Wi-Fi module will not be built in this run"
+          if [ -z "$WIFI_FW_ASSET" ] && [ -z "$WIFI_FW_URL" ]; then
+            echo "::warning::neither WIFI_FW_ASSET nor WIFI_FW_URL is set; the Wi-Fi module will not be built in this run"
             exit 0
           fi
           mkdir -p "$FUXI_WIFI_FIRMWARE" "$RUNNER_TEMP/wifi-fw"
           archive="$RUNNER_TEMP/wifi-fw/firmware"
-          curl -fsSL "$WIFI_FW_URL" -o "$archive"
+          if [ -n "$WIFI_FW_ASSET" ]; then
+            # A private release asset is only reachable through the API with a credential: the browser
+            # download URL redirects to a signed blob URL that anonymous requests are denied.
+            if [ -z "$WIFI_FW_TOKEN" ]; then
+              echo "::error::WIFI_FW_ASSET is set but WIFI_FW_TOKEN is not; a private release needs a token"
+              exit 1
+            fi
+            repo="${WIFI_FW_ASSET%/*}"
+            name="${WIFI_FW_ASSET##*/}"
+            asset_id=$(curl -fsSL -H "Authorization: Bearer $WIFI_FW_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$repo/releases?per_page=100" |
+              python3 -c 'import json,sys; want=sys.argv[1]; \
+                print(next((a["id"] for r in json.load(sys.stdin) for a in r["assets"] if a["name"]==want), ""))' "$name")
+            if [ -z "$asset_id" ]; then
+              echo "::error::no asset named $name in any release of $repo"
+              exit 1
+            fi
+            curl -fsSL -H "Authorization: Bearer $WIFI_FW_TOKEN" \
+              -H "Accept: application/octet-stream" \
+              "https://api.github.com/repos/$repo/releases/assets/$asset_id" -o "$archive"
+          else
+            curl -fsSL "$WIFI_FW_URL" -o "$archive"
+          fi
           # The host is not part of the contract, so read the format rather than the file name.
           if unzip -t "$archive" >/dev/null 2>&1; then
             unzip -oq "$archive" -d "$FUXI_WIFI_FIRMWARE"
@@ -257,7 +294,7 @@ jobs:
               fi
             fi
           fi
-          for name in manifest.json amss.bin m3.bin board-2.bin; do
+          for name in manifest.json amss.bin m3.bin board-2.bin board.bin; do
             test -s "$FUXI_WIFI_FIRMWARE/$name" || { echo "::error::$name missing from the firmware archive"; exit 1; }
           done
           ls -l "$FUXI_WIFI_FIRMWARE"

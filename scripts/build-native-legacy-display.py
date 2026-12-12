@@ -357,6 +357,11 @@ nativewifi=device_dir/('drivers/Ath12kWifiLegacy' if wifi_runtime=='legacy' else
 require((nativewifi/'include/nw_abi.h').exists(),'Ath12kWifi module directory '+str(nativewifi))
 fwdir=Path(os.environ.get('FUXI_WIFI_FIRMWARE','/home/xiaomi/sadnut-fuxi-local-20261103/wifi-firmware'))
 wifi_buildable=(nativewifi/'deps/linux').is_dir() and (fwdir/'manifest.json').is_file()
+# FuxiWifiMhi.cpp and FuxiWifiFwStore.cpp include FuxiWifiFirmwareSizes.h, so it has to exist before the
+# compile below. Its four values come from the same manifest the packer verifies, so a reader cannot
+# disagree with the file that was packed; they were literals in three sources.
+if wifi_buildable:
+    run(['python3',str(ROOT/'scripts/make-wifi-fw-header.py'),str(fwdir),str(ROOT/'kits/sheng/FuxiWifiFirmwareSizes.h')])
 wifi_objs=[];wifi_sources=[]
 if not wifi_buildable:
     wifi_stub_source=OUT/'FuxiWifiStubs.c';wifi_stub_obj=OUT/'FuxiWifiStubs.o'
@@ -405,11 +410,21 @@ else:
         require(zlib.decompress(packed)==raw,'zlib round trip '+name)
         target=fwdir/(name+'.zlib')
         if not target.exists() or target.read_bytes()!=packed:target.write_bytes(packed)
+    # FuxiWifiFirmware.S named its three .incbin targets with absolute paths under the machine this port was
+    # written on, so it could not assemble anywhere else. The template's three placeholders are replaced here
+    # with the .zlib files just written and the result compiled in place of the committed source.
     fw_obj=touch_dir/'FuxiWifiFirmware.o'
-    run(['xcrun','clang','-target','arm64-apple-ios17.0','-c',ROOT/'kits/sheng/FuxiWifiFirmware.S','-o',fw_obj])
+    fw_asm=touch_dir/'FuxiWifiFirmware.S'
+    fw_asm.write_text((ROOT/'kits/sheng/FuxiWifiFirmware.S').read_text()
+                      .replace('@AMSS_ZLIB@',str(fwdir/'amss.bin.zlib'))
+                      .replace('@M3_ZLIB@',str(fwdir/'m3.bin.zlib'))
+                      .replace('@BOARD2_ZLIB@',str(fwdir/'board-2.bin.zlib'))
+                      .replace('@BOARD_ZLIB@',str(fwdir/'board.bin.zlib')))
+    run(['xcrun','clang','-target','arm64-apple-ios17.0','-c',str(fw_asm),'-o',str(fw_obj)])
     wifi_objs=[wifi_obj,wifilink_obj,wifimhi_obj,*wifi_board_objs,*wifi_module_objs,mhi_obj,fw_obj]
     wifi_sources=[wifi_cpp,wifilink_cpp,wifimhi_cpp,*wifi_board_sources,
-                  ROOT/'kits/sheng/FuxiWifiClock.h',ROOT/'kits/sheng/MhiBoot.c',ROOT/'kits/sheng/FuxiWifiFirmware.S']
+                  ROOT/'kits/sheng/FuxiWifiClock.h',ROOT/'kits/sheng/MhiBoot.c',ROOT/'kits/sheng/FuxiWifiFirmware.S',
+                  ROOT/'kits/sheng/FuxiWifiFirmwareSizes.h']
 touch_c=[ROOT/'drivers/NativeGeniSpi/GeniSpi.c']
 touch_objs=[]
 for src in touch_c+backlight_c:

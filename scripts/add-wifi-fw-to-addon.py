@@ -19,7 +19,8 @@ import sys
 import zlib
 from pathlib import Path
 
-ORDER = ['amss.bin', 'm3.bin', 'board-2.bin']
+# board.bin is the unnamed board data, loaded after the named board-2.bin lookups miss.
+ORDER = ['amss.bin', 'm3.bin', 'board-2.bin', 'board.bin']
 LIMIT = 64 << 20   # native_ram_block_gpu_addon refuses a larger addon
 
 

@@ -12,7 +12,9 @@ from pathlib import Path
 fw_dir, out = Path(sys.argv[1]), Path(sys.argv[2])
 part_bytes = int(sys.argv[3], 0) if len(sys.argv) > 3 else 0
 manifest = json.loads((fw_dir / 'manifest.json').read_text())['files']
-order = ['amss.bin', 'm3.bin', 'board-2.bin']
+# board.bin is the unnamed board data ath12k_core_fetch_bdf loads after the two named board-2.bin
+# lookups miss. Carrying it means the container works without knowing what the firmware reports.
+order = ['amss.bin', 'm3.bin', 'board-2.bin', 'board.bin']
 assert set(order) == set(manifest), sorted(manifest)
 files = []
 for name in order:

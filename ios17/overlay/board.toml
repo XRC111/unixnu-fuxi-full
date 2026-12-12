@@ -208,7 +208,10 @@ kernel_args = [
   "fuxi-touch-poll=1",
   "fuxi-touch-hid=1",
   "fuxi-buttons=1",
-  "fuxi-wifi=3",
+  # 5, not 3: this tree builds Ath12kWifiLegacy with FuxiWifiNw21.cpp (build-ios17-legacy-display.py, the
+  # "fuxi-wifi=5" section), and level 5 is the branch that hands the chip to that module. Level 3 runs
+  # MhiBoot's own boot instead and never reaches the station or en0.
+  "fuxi-wifi=5",
   "sheng-backlight=1",
   "fuxi-backlight=dsi",
 ]

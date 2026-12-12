@@ -15,6 +15,7 @@
 #include "ArmSmmu4KStreams.h"
 #include "MhiBoot.h"
 #include "FuxiWifiSid.h"
+#include "FuxiWifiFirmwareSizes.h"   // FUXI_WIFI_AMSS_BYTES, generated from wifi-firmware/manifest.json
 extern "C" int armcpu_spi_attach(uint32_t,bool,void (*)(void *),void *,uint32_t *,uint64_t *) __attribute__((weak_import));
 extern "C" int fuxi_wifi_firmware_get(const char *,const uint8_t **,size_t *);   // FuxiWifiNw.cpp: the embedded zlib copy, inflated once
 extern "C" void fuxi_wifi_nw_run(volatile uint32_t *,size_t,volatile uint32_t *,volatile uint32_t *,uint8_t *,uint64_t,size_t,volatile uint32_t *,volatile uint64_t *);
@@ -310,7 +311,7 @@ uint32_t barRead(void *p,uint32_t r){return ((volatile uint32_t *)p)[r/4];}
 void barWrite(void *p,uint32_t r,uint32_t v){((volatile uint32_t *)p)[r/4]=v;__asm__ volatile("dsb sy":::"memory");}
 void boot(volatile uint32_t *m,unsigned bytes){
  const uint8_t *fw=nullptr;size_t fwBytes=0;
- if(fuxi_wifi_firmware_get("amss.bin",&fw,&fwBytes) || fwBytes!=6090816 || !dmaPrepare())return;
+ if(fuxi_wifi_firmware_get("amss.bin",&fw,&fwBytes) || fwBytes!=FUXI_WIFI_AMSS_BYTES || !dmaPrepare())return;
  memcpy(g.va,fw,fwBytes);
  const unsigned tableOff=(fwBytes+4095)&~4095u,ctxOff=tableOff+4096,sinkOff=ctxOff+32768;
  uint64_t addresses[48];for(unsigned i=0;i<48;++i)addresses[i]=kIova+i*131072;

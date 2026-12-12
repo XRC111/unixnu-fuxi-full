@@ -6,14 +6,24 @@
 #include <IOKit/IOLocks.h>
 #include <string.h>
 #include <libkern/zlib.h>
+// The sizes are generated from wifi-firmware/manifest.json by scripts/make-wifi-fw-header.py. They were
+// literals here, in FuxiWifiFwPart.cpp and in FuxiWifiMhi.cpp, carrying one build's numbers: that build's
+// amss.bin matched linux-firmware's ath12k/WCN7850/hw2.0 file byte for byte, which is not the firmware this
+// phone ships. Reading them from the manifest the packer verifies keeps the reader and the packer in step.
+#include "FuxiWifiFirmwareSizes.h"
 extern "C" const unsigned char fuxi_wifi_amss_z_start[],fuxi_wifi_amss_z_end[],fuxi_wifi_m3_z_start[],fuxi_wifi_m3_z_end[];
 extern "C" const unsigned char fuxi_wifi_board2_z_start[],fuxi_wifi_board2_z_end[];
+extern "C" const unsigned char fuxi_wifi_board_z_start[],fuxi_wifi_board_z_end[];
 
 namespace {
 struct EmbeddedFw {const char *name;const unsigned char *z,*zEnd;size_t bytes;uint8_t *data;};
-EmbeddedFw gEmbedded[]={{"amss.bin",fuxi_wifi_amss_z_start,fuxi_wifi_amss_z_end,6090816,nullptr},
-                        {"m3.bin",fuxi_wifi_m3_z_start,fuxi_wifi_m3_z_end,299660,nullptr},
-                        {"board-2.bin",fuxi_wifi_board2_z_start,fuxi_wifi_board2_z_end,2431968,nullptr}};
+EmbeddedFw gEmbedded[]={{"amss.bin",fuxi_wifi_amss_z_start,fuxi_wifi_amss_z_end,FUXI_WIFI_AMSS_BYTES,nullptr},
+                        {"m3.bin",fuxi_wifi_m3_z_start,fuxi_wifi_m3_z_end,FUXI_WIFI_M3_BYTES,nullptr},
+                        {"board-2.bin",fuxi_wifi_board2_z_start,fuxi_wifi_board2_z_end,FUXI_WIFI_BOARD_2_BYTES,nullptr},
+                        // The unnamed board data. ath12k_core_fetch_bdf loads board.bin as-is after the two
+                        // named board-2.bin lookups miss, so this is the entry that works without knowing the
+                        // chip id and board id the firmware reports.
+                        {"board.bin",fuxi_wifi_board_z_start,fuxi_wifi_board_z_end,FUXI_WIFI_BOARD_BYTES,nullptr}};
 voidpf zAlloc(voidpf,uInt items,uInt size){
  const size_t n=(size_t)items*size+16;uint8_t *p=static_cast<uint8_t *>(IOMallocData(n));
  if(!p)return nullptr;*reinterpret_cast<size_t *>(p)=n;return p+16;

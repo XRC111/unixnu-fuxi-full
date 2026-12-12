@@ -633,6 +633,14 @@ for bl_stem, bl_rel in (('BacklightProbe', 'kits/sheng/BacklightProbe.cpp'),
 import hashlib as _hashlib, zlib as _zlib
 wifi_module = ROOT / 'drivers/Ath12kWifiLegacy'
 require((wifi_module / 'include/nw_abi.h').is_file(), f'{wifi_module}: Ath12kWifi f6bf561 (legacy runtime) missing')
+# FuxiWifiFwPart.cpp includes FuxiWifiFirmwareSizes.h, so the header has to exist before the loop below
+# compiles it. Its four values come from the same manifest scripts/make-wifi-fw.py packs, so the file the
+# reader accepts is the file the packer wrote; they were literals in FuxiWifiFwPart.cpp.
+import os as _os
+_fwdir = Path(_os.environ.get('FUXI_WIFI_FIRMWARE', '/home/xiaomi/sadnut-fuxi-local-20261103/wifi-firmware'))
+require((_fwdir / 'manifest.json').is_file(), f'{_fwdir}/manifest.json (FUXI_WIFI_FIRMWARE) is missing')
+run(['python3', str(ROOT / 'scripts/make-wifi-fw-header.py'), str(_fwdir),
+     str(ROOT / 'kits/sheng/FuxiWifiFirmwareSizes.h')])
 wifi_includes = touch_includes + ['-I', str(wifi_module / 'include'), '-I', str(ROOT / 'kits/ArmSmmu4K')]
 wifi_objs = []
 for src in (ROOT / 'kits/sheng/FuxiWifiProbe.cpp', ROOT / 'kits/sheng/FuxiWifiLink.cpp', ROOT / 'kits/sheng/FuxiWifiMhi.cpp',
@@ -705,6 +713,8 @@ print('bluetooth: QcaBluetooth + board probe built')
 # The WCN7850 files are not in the kernel: the fileset __DATA has no room for them (0x171070 bytes ahead of the retained kexts).
 # FuxiWifiFwPart.cpp reads them from the WFW1 container in the partition named "oops" (scripts/make-wifi-fw.py), the
 # official layout (https://unixnu.com/zh/porting/network).
+# The three sizes that reader validates are generated from the same manifest the packer checks, so the file it
+# accepts is the file make-wifi-fw.py wrote. They were literals in FuxiWifiFwPart.cpp.
 wifi_module_out = subprocess.check_output(['python3', str(ROOT / 'scripts/build-native-wifi-ios17.py'), str(wifi_module),
                                           str(OUT / 'ath12k-wifi-legacy-ios17'), cmd[0]], text=True, timeout=900)
 wifi_module_objs = [Path(l.split(' ', 1)[1]) for l in wifi_module_out.splitlines() if l.startswith('OBJ ')]
@@ -795,6 +805,3 @@ sources = ['drivers/GopFramebuffer/NativeLegacyDisplay.cpp', 'scripts/data/Ios17
     owned_slots=owned, bound=len(bound), archive_sha256=sha(archive),
     source_sha256={s: sha(ROOT / s) for s in sources}), indent=2) + '\n')
 print(f'build-ios17-legacy-display: {len(suffix)} renamed slots, {len(owned)} owned, {len(bound)} adapters -> {archive}')
-
-
-

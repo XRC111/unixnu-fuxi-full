@@ -15,6 +15,7 @@
 #include <IOKit/IOLocks.h>
 #include <libkern/zlib.h>
 #include <string.h>
+#include "FuxiWifiFirmwareSizes.h"   // FUXI_WIFI_*_BYTES, generated from wifi-firmware/manifest.json
 
 extern "C" int native_ufs_part_find(const char *, uint32_t *, uint64_t *, uint64_t *);   // NativeUfs.cpp, read-only
 extern "C" int native_ufs_part_read(uint32_t, uint64_t, uint32_t, void *);               // NativeUfs.cpp, read-only
@@ -22,7 +23,10 @@ extern "C" int native_ram_block_gpu_addon(const uint8_t **, uint64_t *) __attrib
 
 namespace {
 struct PartFw {const char *name; size_t bytes; uint8_t *data;};
-PartFw gPartFw[] = {{"amss.bin", 6090816, nullptr}, {"m3.bin", 299660, nullptr}, {"board-2.bin", 2431968, nullptr}};
+// board.bin is the unnamed board data: ath12k_core_fetch_bdf loads it after the two named board-2.bin
+// lookups miss, and those substitute a chip id and board id that only the firmware knows.
+PartFw gPartFw[] = {{"amss.bin", FUXI_WIFI_AMSS_BYTES, nullptr}, {"m3.bin", FUXI_WIFI_M3_BYTES, nullptr},
+                    {"board-2.bin", FUXI_WIFI_BOARD_2_BYTES, nullptr}, {"board.bin", FUXI_WIFI_BOARD_BYTES, nullptr}};
 uint32_t gLun; uint64_t gFirst, gBlocks;
 bool gFound;
 int gLastError;

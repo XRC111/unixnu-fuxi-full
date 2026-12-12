@@ -207,7 +207,12 @@ kernel_args = [
   "fuxi-touch-poll=1",
   "fuxi-touch-hid=1",
   "fuxi-buttons=1",
-  "fuxi-wifi=3",
+  # 5, not 3: the level selects which runtime drives the part, and the archive this board builds carries
+  # Ath12kWifiLegacy with FuxiWifiNw21.cpp. Level 5 hands the chip to that module (fuxi_wifi_nw_run in
+  # FuxiWifiMhi.cpp), reserves its 128 MiB DMA window and publishes the MAC before the kernel starts; level 3
+  # runs MhiBoot's own BHI/BHIe boot instead and never reaches the station, en0 or Apple80211. Level 4 is
+  # rejected outright by fuxi_wifi_link_probe. The ios17 recipe's own command line uses 5 for the same reason.
+  "fuxi-wifi=5",
   "sheng-backlight=1",
   "fuxi-backlight=dsi",
 ]
