@@ -537,8 +537,12 @@ jobs:
           uefi="$GITHUB_WORKSPACE/uefi-fuxi"
           fd_base=$(python3 -c 'import sys,tomllib; print(hex(tomllib.load(open(sys.argv[1],"rb"))["uefi_fd"]["base"]))' "$uefi/Resources/Configs/fuxi.toml")
           dtb="$uefi/Platforms/Xiaomi/fuxiPkg/FdtBlob/sm8550-xiaomi-fuxi.dtb"
-          fd=$(find unixnu/out -path '*/firmware/*/SILICIUM_UEFI.fd' -o -name 'SILICIUM_UEFI.fd' | head -n 1)
+          # Two roots: `unixnu build firmware` reports the .fd it produced under the uefi checkout's Build/
+          # (== firmware: .../uefi-fuxi/Build/fuxiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd), and earlier
+          # firmware steps left a copy under unixnu/out. Searching only the latter is what failed here.
+          fd=$(find unixnu/out "$uefi/Build" -name 'SILICIUM_UEFI.fd' 2>/dev/null | head -n 1)
           [ -n "$fd" ] || { echo "::error::SILICIUM_UEFI.fd not found; build firmware first"; exit 1; }
+          echo "firmware: $fd"
           [ -f "$dtb" ] || { echo "::error::$dtb is missing from the uefi checkout"; exit 1; }
           python3 "$GITHUB_WORKSPACE/fuxi/scripts/make-boot-image.py" \
             --uefi "$uefi" \
