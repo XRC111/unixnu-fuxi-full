@@ -25,6 +25,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -40,11 +41,35 @@ HEADER_FIELDS_AT = 8
 
 
 def which(*names):
+    # Homebrew installs llvm as keg-only: `brew install llvm` puts llvm-objcopy/llvm-nm under
+    # $(brew --prefix llvm)/bin but deliberately does not symlink them into PATH (the CI log says
+    # "llvm is keg-only, which means it was not symlinked into /opt/homebrew"). Looking only at
+    # PATH therefore fails here even though the tools are installed. Build the extra search path
+    # from the runner's HOMEBREW_PREFIX and the standard Intel/Apple Silicon locations; ask brew
+    # itself first when available so a non-default prefix is honoured too. This stays on the fuxi
+    # side: unixnu/uefi-fuxi are read-only checkouts and the workflow installs llvm already.
+    extra = []
+    try:
+        prefix = subprocess.run(['brew', '--prefix', 'llvm'], check=True, capture_output=True,
+                                text=True, timeout=30).stdout.strip()
+        if prefix:
+            extra.append(str(Path(prefix) / 'bin'))
+    except (OSError, subprocess.SubprocessError):
+        pass  # brew not installed (local tests) or returned no prefix
+    for prefix in (os.environ.get('HOMEBREW_PREFIX'), '/opt/homebrew', '/usr/local'):
+        if prefix:
+            extra.append(str(Path(prefix) / 'opt' / 'llvm' / 'bin'))
+
     for name in names:
         found = shutil.which(name)
         if found:
             return found
-    raise SystemExit(f'none of {", ".join(names)} is on PATH')
+    for name in names:
+        for directory in extra:
+            found = shutil.which(name, path=directory)
+            if found:
+                return found
+    raise SystemExit(f'none of {", ".join(names)} is on PATH or in a Homebrew llvm prefix')
 
 
 def compile_shim(uefi, fd_base, fd_size, text_offset, scratch, requires_header=True):

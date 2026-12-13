@@ -12,6 +12,7 @@ Two cases. A correct build must pass every read-back. A payload dropped from the
 caught, which is the failure that would otherwise reach the phone as a firmware finding no payload.
 """
 import importlib.util
+import os
 import struct
 import sys
 import tempfile
@@ -121,9 +122,48 @@ with tempfile.TemporaryDirectory() as tmp_name:
     except SystemExit as error:
         check('not a FAT volume' in str(error), 'a non-FAT payload is refused')
 
+# Homebrew ships llvm keg-only, so llvm-objcopy/llvm-nm are installed but never linked into PATH.
+# Reproduce that layout: an empty PATH plus a fake keg-only prefix that holds the tools. which() must
+# find them through the prefix, which is what run 81 died on ("none of llvm-objcopy ... is on PATH").
+with tempfile.TemporaryDirectory() as keg_name:
+    keg = Path(keg_name)
+    llvm_bin = keg / 'opt' / 'llvm' / 'bin'
+    llvm_bin.mkdir(parents=True)
+    for tool in ('llvm-objcopy', 'llvm-nm'):
+        stub = llvm_bin / tool
+        stub.write_text('#!/bin/sh\nexit 0\n')
+        stub.chmod(0o755)
+
+    saved_path = os.environ.get('PATH', '')
+    saved_prefix = os.environ.get('HOMEBREW_PREFIX')
+    try:
+        os.environ['PATH'] = str(keg / 'empty')          # nothing on PATH
+        (keg / 'empty').mkdir()
+        os.environ['HOMEBREW_PREFIX'] = str(keg)          # where the keg-only llvm lives
+        # Hide brew so which() exercises the prefix fallback rather than a brew --prefix answer.
+        def _no_brew(*args, **kwargs):
+            raise FileNotFoundError('brew')
+        saved_run = mbi.subprocess.run
+        mbi.subprocess.run = _no_brew
+        try:
+            found = mbi.which('llvm-objcopy', 'aarch64-elf-objcopy', 'objcopy')
+            check(found == str(llvm_bin / 'llvm-objcopy'),
+                  f'keg-only llvm-objcopy is found off PATH (got {found})')
+            found_nm = mbi.which('llvm-nm', 'aarch64-elf-nm', 'nm')
+            check(found_nm == str(llvm_bin / 'llvm-nm'),
+                  f'keg-only llvm-nm is found off PATH (got {found_nm})')
+        finally:
+            mbi.subprocess.run = saved_run
+    finally:
+        os.environ['PATH'] = saved_path
+        if saved_prefix is None:
+            os.environ.pop('HOMEBREW_PREFIX', None)
+        else:
+            os.environ['HOMEBREW_PREFIX'] = saved_prefix
+
 if failures:
     print('\nFAILED')
     for line in failures:
         print('  ' + line)
     sys.exit(1)
-print('\nthe image layout and its read-back checks hold')
+print('\nthe image layout, read-back checks and tool lookup hold')
