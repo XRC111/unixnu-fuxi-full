@@ -640,3 +640,23 @@ fastboot reboot
 ```
 
 一条命令，不用重刷。
+
+### run 87 验证（2026-12-13，提交 `06e6238`）
+
+第一次按 v0 + payload 在内核字段打出来的镜像，CI 全绿（run 87，47 步）。本机解密后逐项核对：
+
+| 项 | 值 |
+| --- | --- |
+| 镜像 | 97243136 字节（92.7 MiB），`ANDROID!`，header v0，page 4096 |
+| 内核字段 | 97232612 = gzip(shim 512 + 固件卷 3145728 + payload 184549376) + dtb 801360 |
+| ARM64 头 | `text_offset=0`，`image_size=0xb300200` = 解压后长度 |
+| ramdisk 字段 | 5 字节（固件仓库的 `Resources/ramdisk` 占位） |
+| payload | FAT32，`/EFI/UniXNU/Payloads/` 下有 `kernel.macho` 131039232、`kernel.macho.trustcache` 61456、`kernel.macho.gpuaddon` 12081704、`kernel.macho.adt` 14052、`scratch-data.img` 266352 |
+| `payload.json` | `trust_cache_sha256` 686491eb…、`gpu_addon_sha256` bcc60cc7…、`kernel_args` 含 `fuxi-wifi=5` |
+| kernel 符号 | `fuxi_wifi_nw_run`、`fuxi_wifi_firmware_get`、`fuxi_wifi_mhi_start`、`Ath12kWifi`、`WCN7850` 均在；无 `FuxiWifiStubs` |
+
+Wi-Fi 真驱动这一轮才第一次进内核：`fuxi-wifi=5` + `Ath12kWifiLegacy` + 四个固件文件（私有仓库 release
+`XRC111/fuxi-wifi-firmware`，CI 变量 `WIFI_FW_ASSET` + secret `WIFI_FW_TOKEN` 走 API 拉取）。
+`board.bin` 是没名字的兜底，ath12k 的 QMI 报的 chip id / board id 在设备上读不到。
+
+还没上机：设备不在线。等真机结果。
